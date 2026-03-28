@@ -1,0 +1,1364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CONDUCTOR v29</title>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; background: #F5F5F0; overflow: hidden; }
+canvas#main { position: fixed; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+
+#camWrap {
+  position: fixed; bottom: 20px; right: 20px;
+  width: 280px; height: 210px;
+  border-radius: 12px; overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.22);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.22);
+  transition: opacity 0.5s; z-index: 50;
+}
+#camWrap.hidden { opacity: 0; pointer-events: none; }
+#camVid { display: none; }
+#camCvs { width: 280px; height: 210px; display: block; transform: scaleX(-1); }
+
+#saveBtn {
+  position: fixed; bottom: 24px; right: 320px;
+  background: rgba(25,20,40,0.88); border: 1px solid rgba(25,20,40,0.55);
+  color: rgba(255,255,255,0.93); padding: 12px 28px;
+  font: 10px/1 'SF Mono','Courier New',monospace;
+  letter-spacing: 0.26em; text-transform: uppercase;
+  cursor: pointer; border-radius: 4px; transition: all 0.25s; z-index: 50;
+  box-shadow: 0 3px 14px rgba(0,0,0,0.22);
+}
+#saveBtn:hover { background: rgba(25,20,40,1); transform: translateY(-1px); }
+#saveBtn:active { transform: translateY(0); }
+
+#clearBtn {
+  position: fixed; bottom: 24px; right: 460px;
+  background: transparent; border: 1px solid rgba(40,35,55,0.15);
+  color: rgba(40,35,55,0.38); padding: 12px 22px;
+  font: 10px/1 'SF Mono',monospace; letter-spacing: 0.26em; text-transform: uppercase;
+  cursor: pointer; border-radius: 4px; transition: all 0.3s; z-index: 50;
+}
+#clearBtn:hover { border-color: rgba(40,35,55,0.38); color: rgba(40,35,55,0.72); }
+
+/* ── HUD ──────────────────────────────────────── */
+#hud {
+  position: fixed; top: 24px; left: 86px;
+  display: flex; flex-direction: column; gap: 13px; z-index: 50;
+}
+.si {
+  display: flex; align-items: center; gap: 12px;
+  color: rgba(40,35,55,0.40); font: 11px/1 'SF Mono','Courier New',monospace;
+  letter-spacing: 0.07em; pointer-events: none;
+}
+.si.clickable { pointer-events: auto; cursor: pointer; user-select: none; }
+.si.clickable:hover { color: rgba(40,35,55,0.70); }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: #c8c4cc; transition: background 0.5s, box-shadow 0.5s; flex-shrink: 0; }
+.dot.on { background: #22c55e; box-shadow: 0 0 9px rgba(34,197,94,0.55); }
+.dot.vid-on { background: #22c55e; box-shadow: 0 0 9px rgba(34,197,94,0.55); }
+.dot.vid-off { background: #c8c4cc; }
+#meter { width: 160px; height: 3px; background: rgba(40,35,55,0.10); border-radius: 2px; overflow: hidden; margin-top: 2px; }
+#meterFill { height: 100%; width: 0%; background: rgba(40,35,55,0.32); border-radius: 2px; }
+#controls { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.ctrl-hint { font: 10px/1.55 'SF Mono',monospace; color: rgba(40,35,55,0.18); letter-spacing: 0.04em; }
+
+#colorChip {
+  position: fixed; top: 24px; right: 24px;
+  width: 36px; height: 36px; border-radius: 50%; background: #111;
+  border: 2.5px solid rgba(255,255,255,0.75); box-shadow: 0 2px 12px rgba(0,0,0,0.28);
+  transition: background 0.18s; z-index: 50;
+}
+
+/* ── 2D Tilt Pad ────────────────────────────────── */
+#tiltCtrl {
+  position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  z-index: 50; user-select: none;
+}
+#tilt2DPad {
+  width: 150px; height: 96px;
+  background: rgba(40,35,55,0.07);
+  border: 1px solid rgba(40,35,55,0.15);
+  border-radius: 9px; position: relative; cursor: move;
+  background-image:
+    linear-gradient(rgba(40,35,55,0.18) 0, rgba(40,35,55,0.18) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(40,35,55,0.18) 0, rgba(40,35,55,0.18) 1px, transparent 1px);
+  background-size: 100% 1px, 1px 100%;
+  background-position: 0 50%, 50% 0;
+  background-repeat: no-repeat;
+}
+#tilt2DThumb {
+  position: absolute; width: 18px; height: 18px; border-radius: 50%;
+  background: rgba(40,35,55,0.50); border: 2px solid rgba(255,255,255,0.82);
+  transform: translate(-50%, -50%); left: 50%; top: 50%;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.20); pointer-events: none;
+  transition: background 0.15s;
+}
+#tilt2DPad.dragging #tilt2DThumb { background: rgba(40,35,55,0.80); }
+#tiltPadLabel {
+  font: 9px 'SF Mono',monospace; color: rgba(40,35,55,0.26);
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+#tiltAxisLabels {
+  display: flex; justify-content: space-between;
+  width: 150px; pointer-events: none;
+}
+.axis-lbl {
+  font: 8px 'SF Mono',monospace; color: rgba(40,35,55,0.18);
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+
+/* ── Intro — ALL sans-serif ─────────────────────── */
+#intro {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(245,245,240,0.97); backdrop-filter: blur(20px);
+  z-index: 200; transition: opacity 0.8s;
+}
+#intro.fade { opacity: 0; pointer-events: none; }
+.i-title {
+  font: 200 3.2rem 'Inter', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  color: rgba(40,35,55,0.88); letter-spacing: 0.45em; margin-bottom: 6px;
+}
+.i-sub {
+  font: 10px/1 'SF Mono',monospace;
+  color: rgba(40,35,55,0.28); letter-spacing: 0.32em; text-transform: uppercase; margin-bottom: 38px;
+}
+.i-desc {
+  max-width: 460px; text-align: center;
+  color: rgba(40,35,55,0.48);
+  font: 15px/1.9 'Inter', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  margin-bottom: 40px;
+}
+.i-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px 40px;
+  margin-bottom: 44px; max-width: 500px; width: 100%; padding: 0 20px;
+}
+.i-cell { text-align: center; }
+.i-clabel { font: 9px/1 'SF Mono',monospace; color: rgba(40,35,55,0.28); letter-spacing: 0.18em; text-transform: uppercase; margin-bottom: 7px; }
+.i-cdesc {
+  font: 13px/1.5 'Inter', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  color: rgba(40,35,55,0.55);
+}
+#beginBtn {
+  background: transparent; border: 1px solid rgba(40,35,55,0.25);
+  color: rgba(40,35,55,0.65); padding: 14px 50px;
+  font: 10px 'SF Mono',monospace; letter-spacing: 0.28em; text-transform: uppercase;
+  cursor: pointer; border-radius: 2px; transition: all 0.35s;
+}
+#beginBtn:hover { border-color: rgba(40,35,55,0.6); color: rgba(40,35,55,0.92); background: rgba(40,35,55,0.04); }
+</style>
+</head>
+<body>
+
+<canvas id="main"></canvas>
+
+<div id="camWrap" class="hidden">
+  <video id="camVid" autoplay playsinline muted></video>
+  <canvas id="camCvs" width="280" height="210"></canvas>
+</div>
+
+<div id="colorChip"></div>
+<button id="saveBtn">↓ SAVE IMAGE</button>
+<button id="clearBtn">CLEAR</button>
+
+<div id="hud">
+  <div class="si"><span id="dMic" class="dot"></span>MICROPHONE</div>
+  <div class="si"><span id="dCam" class="dot"></span>CAMERA</div>
+  <div class="si"><span id="dHnd" class="dot"></span>HANDS</div>
+  <!-- VIDEO toggle — clickable row -->
+  <div class="si clickable" id="vidRow" title="Toggle background video">
+    <span id="dVid" class="dot vid-on"></span>VIDEO
+  </div>
+  <div id="meter"><div id="meterFill"></div></div>
+  <div id="controls">
+    <div class="ctrl-hint">ANY FINGER  — brush (slow=thick)</div>
+    <div class="ctrl-hint">POINT ☝     — fine brush (fist+index)</div>
+    <div class="ctrl-hint">FIST ✊      — heavy slab + drips</div>
+    <div class="ctrl-hint">PINCH ✌     — eraser</div>
+    <div class="ctrl-hint">PALETTE     — colour / brush effect</div>
+    <div class="ctrl-hint">FACE TILT/NOD — rotate 3D space</div>
+    <div class="ctrl-hint">2D PAD ↙↗   — manual tilt override</div>
+    <div class="ctrl-hint">HAND SIDEWAYS — paddle control</div>
+    <div class="ctrl-hint">V KEY       — toggle video</div>
+  </div>
+</div>
+
+<!-- 2D Tilt Pad -->
+<div id="tiltCtrl">
+  <div id="tiltAxisLabels">
+    <span class="axis-lbl">← H →</span>
+    <span class="axis-lbl">← V →</span>
+  </div>
+  <div id="tilt2DPad">
+    <div id="tilt2DThumb"></div>
+  </div>
+  <div id="tiltPadLabel">3D ROTATE · DBL-CLICK TO RESET</div>
+</div>
+
+<div id="intro">
+  <div class="i-title">CONDUCTOR</div>
+  <div class="i-sub">Chemical Paint · v29</div>
+  <div class="i-desc">
+    Paint lives in 3D space across 5 depth layers. Drag the pad to tilt
+    both axes and reveal depth. Effect brushes paint the video itself —
+    liquid glass reveals distorted video through your strokes.
+  </div>
+  <div class="i-grid">
+    <div class="i-cell">
+      <div class="i-clabel">Solid colour</div>
+      <div class="i-cdesc">Paint with the selected hue — thickness follows speed</div>
+    </div>
+    <div class="i-cell">
+      <div class="i-clabel">Rainbow brush</div>
+      <div class="i-cdesc">Hue cycles through the spectrum as you paint</div>
+    </div>
+    <div class="i-cell">
+      <div class="i-clabel">Liquid glass</div>
+      <div class="i-cdesc">Reveals distorted video with chromatic refraction inside your strokes</div>
+    </div>
+    <div class="i-cell">
+      <div class="i-clabel">2D tilt pad (bottom)</div>
+      <div class="i-cdesc">H drag = horizontal tilt · V drag = vertical tilt</div>
+    </div>
+  </div>
+  <button id="beginBtn">BEGIN</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/face_mesh.js" crossorigin="anonymous"></script>
+
+<script>
+'use strict';
+
+// ═══════════════════════════════════════════════════════════
+//  PALETTE
+// ═══════════════════════════════════════════════════════════
+const PAL_SWATCHES = [
+  '#111111','#39FF14','#CCFF00','#FFE600','#FF6D00',
+  '#FF003C','#FF00FF','#FF0099','#C400FF','#0047FF',
+  '#00FFFF','#00FF9C',
+];
+const SW_W = 50, SW_H = 34, SW_GAP = 4;
+let selectedColor = '#111111';
+
+const EFFECTS = [
+  { id:'rainbow', label:'RAINBOW', dimColor:'rgba(200,120,50,0.18)', activeColor:'#FF6D00', glowColor:'rgba(255,160,50,0.7)' },
+  { id:'liquid',  label:'LIQUID',  dimColor:'rgba(0,200,255,0.14)',  activeColor:'#00CCFF', glowColor:'rgba(0,200,255,0.7)' },
+];
+let activeEffect = null;
+
+const BG_PALS = [
+  { name:'REACTOR', bg:[245,245,238] },
+  { name:'COBALT',  bg:[240,242,250] },
+  { name:'TOXIC',   bg:[244,248,238] },
+  { name:'UV LAB',  bg:[246,240,252] },
+  { name:'PLASMA',  bg:[245,242,240] },
+];
+const PAL_DUR = 28000;
+let palIdx = 0, elapsed = 0;
+
+// ═══════════════════════════════════════════════════════════
+//  CANVAS + LAYERS
+// ═══════════════════════════════════════════════════════════
+const main = document.getElementById('main');
+const mCtx = main.getContext('2d');
+let W = 0, H = 0;
+
+const N_LAYERS   = 5;
+const LAYER_SEP  = 300;
+const MAX_TILT   = Math.PI / 2;   // 90° max rotation
+const LAYER_FADE = [0.40, 0.70, 1.0, 0.70, 0.40];
+const LAYER_CYCLE = [2, 1, 3, 0, 4];
+let fingerSpawnCount = 0;
+const layers = [];
+
+let tiltX = 0, tiltY = 0;
+
+// ── Video visibility toggle ───────────────────────────────
+let videoVisible = true;
+
+function setVideoVisible(v) {
+  videoVisible = v;
+  const dot = document.getElementById('dVid');
+  dot.className = 'dot ' + (v ? 'vid-on' : 'vid-off');
+}
+
+function createOff(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; return c;
+}
+
+function resize() {
+  W = main.width  = window.innerWidth;
+  H = main.height = window.innerHeight;
+  if (layers.length === 0) {
+    for (let i = 0; i < N_LAYERS; i++) {
+      const c = createOff(W, H);
+      layers.push({ canvas: c, ctx: c.getContext('2d') });
+    }
+  } else {
+    layers.forEach(layer => {
+      const old = layer.canvas;
+      const c   = createOff(W, H);
+      layer.canvas = c; layer.ctx = c.getContext('2d');
+      layer.ctx.drawImage(old, 0, 0);
+    });
+  }
+  if (effectFrameCvs) { effectFrameCvs.width = W; effectFrameCvs.height = H; }
+  if (strokeMaskCvs)  { strokeMaskCvs.width  = W; strokeMaskCvs.height  = H; }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UTILS
+// ═══════════════════════════════════════════════════════════
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+function rnd(lo, hi) { return lo + Math.random() * (hi - lo); }
+function hexParts(h) {
+  return [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+}
+function hslToHex(h, s, l) {
+  const c = s * (1 - Math.abs(2*l-1));
+  const k = n => (n + h/30) % 12;
+  const f = n => l - c/2 * Math.max(-1, Math.min(k(n)-3, Math.min(9-k(n), 1)));
+  const toHex = x => Math.round(x*255).toString(16).padStart(2,'0');
+  return '#'+toHex(f(0))+toHex(f(8))+toHex(f(4));
+}
+
+// ═══════════════════════════════════════════════════════════
+//  VIDEO COVER-MODE HELPER
+// ═══════════════════════════════════════════════════════════
+function getVideoCoverCrop(vW, vH, destW, destH) {
+  const vA = vW/vH, dA = destW/destH;
+  let sx, sy, sw, sh;
+  if (vA > dA) { sh = vH; sw = vH*dA; sx = (vW-sw)/2; sy = 0; }
+  else         { sw = vW; sh = vW/dA; sx = 0; sy = (vH-sh)/2; }
+  return { sx, sy, sw, sh };
+}
+
+function drawVideoCovered(ctx, destW, destH) {
+  if (!camVid || camVid.readyState < 2) return false;
+  const { sx, sy, sw, sh } = getVideoCoverCrop(
+    camVid.videoWidth||640, camVid.videoHeight||480, destW, destH
+  );
+  ctx.save();
+  ctx.translate(destW, 0); ctx.scale(-1, 1);
+  ctx.drawImage(camVid, sx, sy, sw, sh, 0, 0, destW, destH);
+  ctx.restore();
+  return true;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  FX CANVASES
+// ═══════════════════════════════════════════════════════════
+const FX_W = 320, FX_H = 180;
+let fxOff, fxCtx;
+let effectFrameCvs, effectFrameCtx;
+let strokeMaskCvs, strokeMaskCtx;
+
+function initFX() {
+  fxOff = createOff(FX_W, FX_H);
+  fxCtx = fxOff.getContext('2d', { willReadFrequently: true });
+  effectFrameCvs = createOff(W, H);
+  effectFrameCtx = effectFrameCvs.getContext('2d');
+  strokeMaskCvs  = createOff(W, H);
+  strokeMaskCtx  = strokeMaskCvs.getContext('2d');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  AUDIO
+// ═══════════════════════════════════════════════════════════
+let analyser = null, freqArr = null, audioSmooth = 0;
+
+async function initAudio() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio:true, video:false });
+    const aC = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = aC.createAnalyser();
+    analyser.fftSize = 256; analyser.smoothingTimeConstant = 0.82;
+    aC.createMediaStreamSource(stream).connect(analyser);
+    freqArr = new Uint8Array(analyser.frequencyBinCount);
+    document.getElementById('dMic').classList.add('on');
+  } catch(e) { console.warn('No mic:', e); }
+}
+
+function tickAudio() {
+  if (!analyser) return;
+  analyser.getByteFrequencyData(freqArr);
+  let s = 0; for (let i = 0; i < freqArr.length; i++) s += freqArr[i];
+  const raw = s / freqArr.length / 255;
+  audioSmooth = audioSmooth * 0.92 + raw * 0.08;
+  document.getElementById('meterFill').style.width = (raw*100)+'%';
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CAMERA + HAND DETECTION
+// ═══════════════════════════════════════════════════════════
+const camVid = document.getElementById('camVid');
+const camCvs = document.getElementById('camCvs');
+const cCtx   = camCvs.getContext('2d');
+const CW = 280, CH = 210;
+
+const HC = [
+  [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+  [0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],
+  [0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17],
+];
+const FINGER_TIPS = [8,12,16,20];
+const FINGER_PIPS = [6,10,14,18];
+
+// ── FaceMesh path sequences (connected landmark indices) ──
+// Drawing each array as a polyline gives the face anatomy.
+const FC_OVAL  = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109,10];
+const FC_REYE  = [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246,33];
+const FC_LEYE  = [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398,362];
+const FC_RBROW = [46,53,52,65,55,70,63,105,66,107];
+const FC_LBROW = [276,283,282,295,285,300,293,334,296,336];
+const FC_NOSE  = [168,6,197,195,5,4,1,98,2,326,4];    // bridge + tip + nostril base
+const FC_LIPS_OUT = [61,185,40,39,37,0,267,269,270,409,291,375,321,405,314,17,84,181,91,146,61];
+const FC_LIPS_IN  = [78,191,80,81,82,13,312,311,310,415,308,324,318,402,317,14,87,178,88,95,78];
+// Key dot landmarks: left-eye centre, right-eye centre, nose tip, mouth corners, chin
+const FC_DOTS  = [468>0 ? 159 : 159, 386, 1, 61, 291, 152, 10];
+
+let handCt = 0;
+let latestHands = [], latestHandedness = [];
+let erasePos = null;
+
+// ═══════════════════════════════════════════════════════════
+//  FINGER BRUSH STATE
+// ═══════════════════════════════════════════════════════════
+const fingerBrushes = new Map();
+const MIN_W=18, MAX_W=78, POINT_W=6, FIST_W=140;
+const SMOOTH_ALPHA = { finger:0.38, point:0.55, fist:0.44 };
+
+function isPinch(lm)    { return Math.hypot(lm[4].x-lm[8].x, lm[4].y-lm[8].y) < 0.075; }
+function isFist(lm)     { return lm[8].y>lm[6].y && lm[12].y>lm[10].y && lm[16].y>lm[14].y && lm[20].y>lm[18].y; }
+function isPointing(lm) { return lm[8].y<lm[6].y && lm[12].y>lm[10].y && lm[16].y>lm[14].y && lm[20].y>lm[18].y; }
+
+// ── Sideways stretched-palm paddle gesture ───────────────
+//  Fires when the hand's long axis (wrist→middle-MCP) is
+//  mostly horizontal AND all four fingers are extended.
+//  The palm centre then drives the 3D tilt paddle.
+function isSidewaysPalm(lm) {
+  const dx = lm[9].x - lm[0].x;
+  const dy = lm[9].y - lm[0].y;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.04) return false;
+  const horizRatio = Math.abs(dx) / len;   // 1 = fully horizontal
+  const allExtended = FINGER_TIPS.every((tip,fi) => lm[tip].y < lm[FINGER_PIPS[fi]].y);
+  return horizRatio > 0.55 && allExtended;
+}
+
+function upsertBrush(key, rawPos, mode) {
+  if (!fingerBrushes.has(key)) {
+    fingerBrushes.set(key, {
+      rawPos:{...rawPos}, drawPos:{...rawPos}, prevDraw:null, lastMid:null, smoothW:null,
+      active:true, mode, layerIdx:LAYER_CYCLE[fingerSpawnCount % LAYER_CYCLE.length],
+    });
+    fingerSpawnCount++;
+  } else {
+    const b = fingerBrushes.get(key);
+    b.rawPos={...rawPos}; b.active=true; b.mode=mode;
+  }
+}
+
+function onHands(res) {
+  latestHands      = res.multiHandLandmarks || [];
+  latestHandedness = res.multiHandedness    || [];
+  handCt = latestHands.length;
+  document.getElementById('dHnd').classList.toggle('on', handCt > 0);
+
+  fingerBrushes.forEach(b => { b.active = false; });
+  erasePos = null;
+  if (handCt > 0) {
+    mousePos = null; lastMousePos = null;
+    mouseBrushState.lastMid = null; mouseBrushState.smoothW = null;
+  }
+
+  latestHands.forEach((lm, i) => {
+    const label    = latestHandedness[i]?.label ?? (lm[0].x < 0.5 ? 'Right' : 'Left');
+    const toScreen = pt => ({ x:(1-pt.x)*W, y:pt.y*H });
+
+    // ── Sideways stretched palm → drive the 3D tilt paddle ──────
+    if (isSidewaysPalm(lm)) {
+      // lm[9] = middle MCP is the palm anchor; front-cam mirrors X
+      const px = clamp(1 - lm[9].x, 0, 1);   // 0…1 left→right on screen
+      const py = clamp(lm[9].y,      0, 1);   // 0…1 top→bottom
+      // Smooth drive (don't snap — feels like dragging the pad)
+      tiltY = lerp(tiltY, px*2-1, 0.12);
+      tiltX = lerp(tiltX, py*2-1, 0.12);
+      tilt2DThumb.style.left = `${clamp(px*100,0,100)}%`;
+      tilt2DThumb.style.top  = `${clamp(py*100,0,100)}%`;
+      return;   // hand used for paddle — don't paint
+    }
+
+    if (isPinch(lm))    { erasePos = { x:(1-(lm[4].x+lm[8].x)/2)*W, y:((lm[4].y+lm[8].y)/2)*H }; return; }
+    if (isPointing(lm)) { upsertBrush(`${label}_8`,    toScreen(lm[8]), 'point'); return; }
+    if (isFist(lm))     { upsertBrush(`${label}_fist`, toScreen(lm[9]), 'fist');  return; }
+    FINGER_TIPS.forEach((tip,fi) => {
+      if (lm[tip].y < lm[FINGER_PIPS[fi]].y)
+        upsertBrush(`${label}_${tip}`, toScreen(lm[tip]), 'finger');
+    });
+  });
+
+  fingerBrushes.forEach((b,key) => { if (!b.active) fingerBrushes.delete(key); });
+  if (handCt === 0) tSpd = lerp(tSpd, 0.35, 0.02);
+}
+
+function drawCameraOverlay() {
+  cCtx.clearRect(0, 0, CW, CH);
+  if (camVid.readyState >= 2) {
+    const { sx,sy,sw,sh } = getVideoCoverCrop(camVid.videoWidth||CW, camVid.videoHeight||CH, CW, CH);
+    cCtx.drawImage(camVid, sx, sy, sw, sh, 0, 0, CW, CH);
+  }
+  latestHands.forEach(lm => {
+    const col = isSidewaysPalm(lm) ? 'rgba(0,220,160,0.95)'
+              : isPinch(lm)        ? 'rgba(255,80,80,0.9)'
+              : isFist(lm)         ? 'rgba(255,200,60,0.9)'
+              : isPointing(lm)     ? 'rgba(120,220,255,0.9)'
+              : 'rgba(190,110,255,0.85)';
+    cCtx.strokeStyle = col; cCtx.lineWidth = 1.5;
+    HC.forEach(([a,b]) => { cCtx.beginPath(); cCtx.moveTo(lm[a].x*CW,lm[a].y*CH); cCtx.lineTo(lm[b].x*CW,lm[b].y*CH); cCtx.stroke(); });
+    if (isSidewaysPalm(lm)) {
+      // Paddle gesture — draw teal glow at palm centre + all fingertips
+      cCtx.beginPath(); cCtx.arc(lm[9].x*CW,lm[9].y*CH,11,0,Math.PI*2);
+      cCtx.fillStyle='rgba(0,220,160,0.45)'; cCtx.fill();
+      cCtx.beginPath(); cCtx.arc(lm[9].x*CW,lm[9].y*CH,6,0,Math.PI*2);
+      cCtx.fillStyle='rgba(0,255,180,1)'; cCtx.fill();
+      FINGER_TIPS.forEach(t => {
+        cCtx.beginPath(); cCtx.arc(lm[t].x*CW,lm[t].y*CH,4,0,Math.PI*2);
+        cCtx.fillStyle='rgba(0,255,180,0.8)'; cCtx.fill();
+      });
+    } else if (isPointing(lm)) {
+      cCtx.beginPath(); cCtx.arc(lm[8].x*CW,lm[8].y*CH,4,0,Math.PI*2);
+      cCtx.fillStyle='rgba(120,220,255,1)'; cCtx.fill();
+    } else if (isFist(lm)) {
+      cCtx.beginPath(); cCtx.arc(lm[9].x*CW,lm[9].y*CH,9,0,Math.PI*2);
+      cCtx.fillStyle='rgba(255,200,60,0.9)'; cCtx.fill();
+    } else if (!isPinch(lm)) {
+      FINGER_TIPS.forEach((t,fi) => {
+        if (lm[t].y < lm[FINGER_PIPS[fi]].y) {
+          cCtx.beginPath(); cCtx.arc(lm[t].x*CW,lm[t].y*CH,5,0,Math.PI*2);
+          cCtx.fillStyle='rgba(255,90,90,0.9)'; cCtx.fill();
+        }
+      });
+    }
+    cCtx.fillStyle='rgba(255,255,255,0.5)';
+    lm.forEach(pt => { cCtx.beginPath(); cCtx.arc(pt.x*CW,pt.y*CH,1.8,0,Math.PI*2); cCtx.fill(); });
+  });
+
+  // ── Face mesh overlay — same density as hand skeleton ────
+  if (latestFaceLm) {
+    const f = latestFaceLm;
+
+    // Helper: draw a path through an array of landmark indices
+    const fPath = (indices, col, lw, close=false) => {
+      if (!indices.length) return;
+      cCtx.strokeStyle = col; cCtx.lineWidth = lw;
+      cCtx.beginPath();
+      cCtx.moveTo(f[indices[0]].x*CW, f[indices[0]].y*CH);
+      for (let k=1; k<indices.length; k++)
+        cCtx.lineTo(f[indices[k]].x*CW, f[indices[k]].y*CH);
+      if (close) cCtx.closePath();
+      cCtx.stroke();
+    };
+
+    // Face oval — outer silhouette
+    fPath(FC_OVAL,      'rgba(255,175,50,0.55)', 1.2);
+    // Eyes — bright so roll is visually obvious
+    fPath(FC_REYE,      'rgba(255,200,80,0.90)', 1.4);
+    fPath(FC_LEYE,      'rgba(255,200,80,0.90)', 1.4);
+    // Eyebrows
+    fPath(FC_RBROW,     'rgba(255,175,50,0.70)', 1.2);
+    fPath(FC_LBROW,     'rgba(255,175,50,0.70)', 1.2);
+    // Nose
+    fPath(FC_NOSE,      'rgba(255,175,50,0.60)', 1.0);
+    // Lips
+    fPath(FC_LIPS_OUT,  'rgba(255,175,50,0.72)', 1.2);
+    fPath(FC_LIPS_IN,   'rgba(255,175,50,0.50)', 1.0);
+
+    // Tiny landmark cloud (like hand joint dots)
+    cCtx.fillStyle = 'rgba(255,210,100,0.45)';
+    f.forEach(pt => {
+      cCtx.beginPath(); cCtx.arc(pt.x*CW, pt.y*CH, 1.0, 0, Math.PI*2); cCtx.fill();
+    });
+
+    // Key accent dots — eyes, nose tip, mouth corners, forehead, chin
+    const accentIdxs = [33,263,1,61,291,152,10,159,386];
+    accentIdxs.forEach(idx => {
+      cCtx.beginPath(); cCtx.arc(f[idx].x*CW, f[idx].y*CH, 2.8, 0, Math.PI*2);
+      cCtx.fillStyle='rgba(255,220,80,1)'; cCtx.fill();
+    });
+
+    // Roll indicator — coloured line across the eyes showing tilt direction
+    const rollActive = Math.abs(faceTiltY) > 0.10;
+    cCtx.strokeStyle = rollActive ? 'rgba(255,100,50,0.95)' : 'rgba(255,210,80,0.50)';
+    cCtx.lineWidth = rollActive ? 2.0 : 1.2;
+    cCtx.beginPath();
+    cCtx.moveTo(f[33].x*CW, f[33].y*CH);
+    cCtx.lineTo(f[263].x*CW, f[263].y*CH);
+    cCtx.stroke();
+
+    // Pitch indicator — vertical bar forehead→chin, orange when active
+    const pitchActive = Math.abs(faceTiltX) > 0.10;
+    cCtx.strokeStyle = pitchActive ? 'rgba(255,100,50,0.95)' : 'rgba(255,210,80,0.50)';
+    cCtx.lineWidth = pitchActive ? 2.0 : 1.2;
+    cCtx.beginPath();
+    cCtx.moveTo(f[10].x*CW,  f[10].y*CH);
+    cCtx.lineTo(f[152].x*CW, f[152].y*CH);
+    cCtx.stroke();
+  }
+}
+
+async function initTracking() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{ width:{ideal:640}, height:{ideal:480}, facingMode:'user' }, audio:false,
+    });
+    camVid.srcObject = stream;
+    await new Promise((res,rej) => { camVid.onloadedmetadata = res; setTimeout(rej, 5000); });
+    await camVid.play();
+    document.getElementById('dCam').classList.add('on');
+    document.getElementById('camWrap').classList.remove('hidden');
+  } catch(e) { console.warn('Camera unavailable:', e); return; }
+
+  if (typeof Hands !== 'undefined') {
+    const hm = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${f}` });
+    hm.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.6, minTrackingConfidence:0.5 });
+    hm.onResults(onHands);
+    let detecting = false;
+    function detectTick() {
+      if (!detecting && camVid.readyState >= 2) {
+        detecting = true;
+        hm.send({ image:camVid }).catch(()=>{}).finally(() => { detecting = false; });
+      }
+      setTimeout(detectTick, 33);
+    }
+    detectTick();
+  }
+
+  // ── FaceMesh — head pose for tilt control ──────────────
+  if (typeof FaceMesh !== 'undefined') {
+    const fm = new FaceMesh({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/${f}` });
+    fm.setOptions({ maxNumFaces:1, refineLandmarks:false, minDetectionConfidence:0.5, minTrackingConfidence:0.5 });
+    fm.onResults(onFace);
+    let faceDetecting = false;
+    function faceDetectTick() {
+      if (!faceDetecting && camVid.readyState >= 2) {
+        faceDetecting = true;
+        fm.send({ image:camVid }).catch(()=>{}).finally(() => { faceDetecting = false; });
+      }
+      setTimeout(faceDetectTick, 50);   // slightly less frequent than hands
+    }
+    faceDetectTick();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  RAINBOW
+// ═══════════════════════════════════════════════════════════
+let rainbowHue = 0, rainbowColor = '#FF0000';
+
+// ═══════════════════════════════════════════════════════════
+//  FACE POSE → TILT CONTROL
+// ═══════════════════════════════════════════════════════════
+//  Key FaceMesh landmark indices used for head-pose estimation:
+//    10  — top of forehead
+//    33  — left-eye outer corner  (subject's left, screen right)
+//   152  — chin bottom
+//   263  — right-eye outer corner (subject's right, screen left)
+//     1  — nose tip
+// ─────────────────────────────────────────────────────────
+let latestFaceLm  = null;
+let faceTiltX = 0, faceTiltY = 0;   // target tilt values driven by head pose
+
+function onFace(res) {
+  const faces = res.multiFaceLandmarks;
+  if (!faces || faces.length === 0) { latestFaceLm = null; return; }
+  latestFaceLm = faces[0];
+  const lm = latestFaceLm;
+
+  // ── Roll  → tiltY (head tilts left/right) ────────────────
+  // Angle of the line connecting both eye outer corners.
+  // Level head ≈ 0 rad; tilt right → positive; tilt left → negative.
+  const ex = lm[263].x - lm[33].x;
+  const ey = lm[263].y - lm[33].y;
+  const roll = Math.atan2(ey, ex);               // radians, ~0 when level
+  faceTiltY = clamp(roll / (Math.PI / 6), -1, 1); // ±30° = full sweep
+
+  // ── Pitch → tiltX (look up / look down) ──────────────────
+  // Ratio: lower-face height (eyes→chin) vs upper-face height (forehead→eyes).
+  // Neutral ≈ 1.0.  Looking down → ratio rises; looking up → ratio falls.
+  const eyeMidY  = (lm[33].y + lm[263].y) * 0.5;
+  const upperH   = Math.max(0.001, eyeMidY    - lm[10].y);
+  const lowerH   = Math.max(0.001, lm[152].y  - eyeMidY);
+  const pitchRatio = lowerH / upperH;            // ~1.0 neutral
+  faceTiltX = clamp((pitchRatio - 1.0) * 3.0, -1, 1);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  EFFECT RENDERERS
+// ═══════════════════════════════════════════════════════════
+
+// ── buildCompositeSrc ─────────────────────────────────────
+//  Builds the source image for all effect renderers in fxCtx.
+//  Composites: video frame (if available) + all paint layers.
+//  Paint layers are drawn horizontally flipped so the pixel
+//  loop's mirror step (mx = FX_W-1-x) puts them back correct.
+// ─────────────────────────────────────────────────────────
+function buildCompositeSrc() {
+  fxCtx.clearRect(0, 0, FX_W, FX_H);
+  // Video (raw, not mirrored — pixel loop handles mirror via mx)
+  if (camVid && camVid.readyState >= 2) {
+    const {sx,sy,sw,sh} = getVideoCoverCrop(camVid.videoWidth||640, camVid.videoHeight||480, FX_W, FX_H);
+    fxCtx.drawImage(camVid, sx,sy,sw,sh, 0,0,FX_W,FX_H);
+  } else {
+    fxCtx.fillStyle = '#1a1a2e';
+    fxCtx.fillRect(0, 0, FX_W, FX_H);
+  }
+  // Paint layers — flipped so pixel loop re-mirrors them correctly
+  fxCtx.save();
+  fxCtx.translate(FX_W, 0);
+  fxCtx.scale(-1, 1);
+  layers.forEach(l => fxCtx.drawImage(l.canvas, 0, 0, FX_W, FX_H));
+  fxCtx.restore();
+}
+
+// ─────────────────────────────────────────────────────────
+//  LIQUID GLASS — merged dome/lens + lateral chromatic (per-pixel at FX res)
+//
+//  • Barrel distortion — centre magnified, edges compressed
+//  • Radial chromatic dispersion (KR/KB) — colour fringing at dome rim
+//  • Lateral chromatic shift — R and B offset sideways for prism pop
+//  • Edge vignette + brightness (25% reduced from v25)
+//  • Specular highlight + rim shadow overlays
+// ─────────────────────────────────────────────────────────
+function renderLiquidToCtx(ctx, t) {
+  buildCompositeSrc();
+  const src = fxCtx.getImageData(0,0,FX_W,FX_H).data;
+  const out = new ImageData(FX_W, FX_H);
+  const d   = out.data;
+
+  // Lens centre breathes very gently (gives the liquid feeling)
+  const cx = 0.5 + Math.sin(t * 0.22) * 0.05;
+  const cy = 0.5 + Math.cos(t * 0.29) * 0.04;
+
+  // Barrel distortion strength + per-channel radial chromatic offset
+  const K  = 0.55;
+  const KR = K + 0.28;   // red bends more — vivid prism fringing at rim
+  const KB = K - 0.28;   // blue bends less
+
+  // Lateral chromatic shift (merged from chroma brush) — in fxCtx pixel space
+  const LAT = 8;
+
+  for (let y = 0; y < FX_H; y++) {
+    for (let x = 0; x < FX_W; x++) {
+      const mx = FX_W - 1 - x;           // mirror for front-camera
+      const nx = (mx / FX_W - cx) * 2;   // normalised -1 … +1
+      const ny = (y  / FX_H - cy) * 2;
+      const r2 = nx*nx + ny*ny;
+
+      // Barrel distortion — pull sample toward centre per channel
+      const sxG = clamp(((nx/(1+K *r2))*0.5+cx)*FX_W, 0, FX_W-1);
+      const syG = clamp(((ny/(1+K *r2))*0.5+cy)*FX_H, 0, FX_H-1);
+      const sxR = clamp(((nx/(1+KR*r2))*0.5+cx)*FX_W - LAT, 0, FX_W-1);
+      const syR = clamp(((ny/(1+KR*r2))*0.5+cy)*FX_H, 0, FX_H-1);
+      const sxB = clamp(((nx/(1+KB*r2))*0.5+cx)*FX_W + LAT, 0, FX_W-1);
+      const syB = clamp(((ny/(1+KB*r2))*0.5+cy)*FX_H, 0, FX_H-1);
+
+      // Rim vignette + brightness reduced 25% vs v25 (1.70 → 1.275)
+      const vign   = Math.max(0, 1 - r2 * 0.40);
+      const bright = vign * 1.275;
+
+      const i  = (y*FX_W + x)*4;
+      const iR = (Math.floor(syR)*FX_W + Math.floor(sxR))*4;
+      const iG = (Math.floor(syG)*FX_W + Math.floor(sxG))*4;
+      const iB = (Math.floor(syB)*FX_W + Math.floor(sxB))*4;
+      d[i]   = Math.min(255, src[iR]   * bright);
+      d[i+1] = Math.min(255, src[iG+1] * bright);
+      d[i+2] = Math.min(255, src[iB+2] * bright);
+      d[i+3] = 255;
+    }
+  }
+
+  fxCtx.putImageData(out, 0, 0);
+  ctx.drawImage(fxOff, 0, 0, W, H);
+
+  // Specular highlight — upper-left, drifts slowly like light on a dome
+  const specX = W * (0.33 + Math.sin(t*0.38)*0.05);
+  const specY = H * (0.27 + Math.cos(t*0.28)*0.04);
+  const spec  = ctx.createRadialGradient(specX, specY, 0, specX, specY, W*0.26);
+  spec.addColorStop(0,    'rgba(255,255,255,0.90)');
+  spec.addColorStop(0.14, 'rgba(255,255,255,0.50)');
+  spec.addColorStop(0.45, 'rgba(255,255,255,0.12)');
+  spec.addColorStop(1,    'rgba(255,255,255,0)');
+  ctx.fillStyle = spec; ctx.fillRect(0,0,W,H);
+
+  // Canvas-level rim shadow — reinforces the dark dome edge
+  const rim = ctx.createRadialGradient(W/2,H/2, H*0.20, W/2,H/2, H*0.60);
+  rim.addColorStop(0,    'rgba(0,0,0,0)');
+  rim.addColorStop(0.72, 'rgba(0,0,0,0.06)');
+  rim.addColorStop(1,    'rgba(0,0,0,0.48)');
+  ctx.fillStyle = rim; ctx.fillRect(0,0,W,H);
+}
+
+// ── updateEffectFrame ─────────────────────────────────────
+function updateEffectFrame(t) {
+  if (!effectFrameCtx || activeEffect !== 'liquid') return;
+  effectFrameCtx.clearRect(0, 0, W, H);
+  renderLiquidToCtx(effectFrameCtx, t);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  PAINT SYSTEM
+// ═══════════════════════════════════════════════════════════
+const drips = [];
+const ERASE_R_BASE = 48;
+
+function spawnDrip(x, y, color, strokeWidth, layerIdx) {
+  if (drips.length > 700) return;
+  const wF = clamp((strokeWidth-MIN_W)/(MAX_W-MIN_W), 0, 1);
+  drips.push({
+    x, y,
+    vx: (Math.random()-0.5)*4*(0.2+wF*0.8),
+    vy: rnd(1,3)+wF*42,
+    r:  rnd(2,4)+wF*7,
+    color, maxAlpha:0.62+wF*0.28, alpha:0.62+wF*0.28,
+    life:1.0, decay:1/rnd(2+wF*4, 5+wF*6), wF, layerIdx,
+  });
+}
+
+function drawCurvedBrushStroke(targetCtx, targetLayerIdx, curr, prev, brushState, color, dtMs, overrideW) {
+  const dist = Math.hypot(curr.x-prev.x, curr.y-prev.y);
+  if (dist < 0.4) return;
+  const vel = dist / Math.max(dtMs, 1);
+  const targetW = overrideW != null ? overrideW : lerp(MAX_W, MIN_W, clamp(vel, 0, 1));
+  if (brushState.smoothW == null) brushState.smoothW = targetW * 0.3;
+  brushState.smoothW = lerp(brushState.smoothW, targetW, 0.30);
+  const w  = brushState.smoothW;
+  const wF = clamp((w-MIN_W)/(MAX_W-MIN_W), 0, 1);
+  const mid = { x:(prev.x+curr.x)*0.5, y:(prev.y+curr.y)*0.5 };
+  const [r,g,b] = hexParts(color);
+  targetCtx.lineCap='round'; targetCtx.lineJoin='round';
+  const drawPath = () => {
+    targetCtx.beginPath();
+    if (brushState.lastMid) { targetCtx.moveTo(brushState.lastMid.x,brushState.lastMid.y); targetCtx.quadraticCurveTo(prev.x,prev.y,mid.x,mid.y); }
+    else { targetCtx.moveTo(prev.x,prev.y); targetCtx.lineTo(mid.x,mid.y); }
+  };
+  // Shadow — offset down-right, gives the stroke floor thickness visible when 3D-tilted
+  targetCtx.save(); targetCtx.translate(w*0.07, w*0.20);
+  drawPath(); targetCtx.strokeStyle='rgba(0,0,0,0.20)'; targetCtx.lineWidth=w*1.05; targetCtx.stroke();
+  targetCtx.restore();
+  // Soft colour halo
+  drawPath(); targetCtx.strokeStyle=`rgba(${r},${g},${b},0.16)`; targetCtx.lineWidth=w*1.55; targetCtx.stroke();
+  // Main body
+  drawPath(); targetCtx.strokeStyle=`rgba(${r},${g},${b},0.88)`; targetCtx.lineWidth=w;      targetCtx.stroke();
+  // Broad specular — rounded top of the stroke tube
+  if (w > 6) {
+    targetCtx.save(); targetCtx.translate(-w*0.05, -w*0.20);
+    drawPath(); targetCtx.strokeStyle='rgba(255,255,255,0.36)'; targetCtx.lineWidth=clamp(w*0.42,2,24); targetCtx.stroke();
+    targetCtx.restore();
+  }
+  // Crown highlight — narrow bright edge at the very peak
+  if (w > 8) {
+    targetCtx.save(); targetCtx.translate(-w*0.03, -w*0.28);
+    drawPath(); targetCtx.strokeStyle='rgba(255,255,255,0.70)'; targetCtx.lineWidth=clamp(w*0.10,1,5); targetCtx.stroke();
+    targetCtx.restore();
+  }
+  brushState.lastMid = mid;
+  if (w >= 10) {
+    const dripEvery = lerp(80,18,wF);
+    const n = Math.max(0, Math.floor(dist/dripEvery));
+    for (let i = 0; i < n; i++) {
+      const tt = (i+0.5)/n;
+      spawnDrip(lerp(prev.x,curr.x,tt)+(Math.random()-0.5)*w*0.35, lerp(prev.y,curr.y,tt)+w*0.45, color, w, targetLayerIdx);
+    }
+    if (Math.random() < lerp(0.02,0.20,wF)) spawnDrip(curr.x,curr.y+w*0.45, color, w, targetLayerIdx);
+  }
+}
+
+function drawEffectBrushStroke(targetCtx, curr, prev, brushState, dtMs, overrideW) {
+  const dist = Math.hypot(curr.x-prev.x, curr.y-prev.y);
+  if (dist < 0.4) return;
+  const vel = dist / Math.max(dtMs, 1);
+  const targetW = overrideW != null ? overrideW : lerp(MAX_W, MIN_W, clamp(vel, 0, 1));
+  if (brushState.smoothW == null) brushState.smoothW = targetW * 0.3;
+  brushState.smoothW = lerp(brushState.smoothW, targetW, 0.30);
+  const w   = brushState.smoothW;
+  const mid = { x:(prev.x+curr.x)*0.5, y:(prev.y+curr.y)*0.5 };
+  strokeMaskCtx.lineCap='round'; strokeMaskCtx.lineJoin='round';
+  const drawMaskPath = (lw) => {
+    strokeMaskCtx.clearRect(0, 0, W, H);
+    strokeMaskCtx.beginPath();
+    if (brushState.lastMid) { strokeMaskCtx.moveTo(brushState.lastMid.x,brushState.lastMid.y); strokeMaskCtx.quadraticCurveTo(prev.x,prev.y,mid.x,mid.y); }
+    else { strokeMaskCtx.moveTo(prev.x,prev.y); strokeMaskCtx.lineTo(mid.x,mid.y); }
+    strokeMaskCtx.strokeStyle='rgba(255,255,255,1)'; strokeMaskCtx.lineWidth=lw; strokeMaskCtx.stroke();
+  };
+
+  // ── Shadow — dark offset gives bottom-floor depth when 3D-tilted ──
+  drawMaskPath(w);
+  strokeMaskCtx.globalCompositeOperation = 'source-in';
+  strokeMaskCtx.fillStyle = 'rgba(0,0,0,0.28)'; strokeMaskCtx.fillRect(0,0,W,H);
+  strokeMaskCtx.globalCompositeOperation = 'source-over';
+  targetCtx.save(); targetCtx.translate(w*0.06, w*0.18);
+  targetCtx.drawImage(strokeMaskCvs, 0, 0); targetCtx.restore();
+
+  // ── Soft halo — wider transparent rim for volumetric glow ──
+  drawMaskPath(w*1.7);
+  strokeMaskCtx.globalCompositeOperation = 'source-in';
+  strokeMaskCtx.fillStyle = 'rgba(120,220,255,0.10)'; strokeMaskCtx.fillRect(0,0,W,H);
+  strokeMaskCtx.globalCompositeOperation = 'source-over';
+  targetCtx.drawImage(strokeMaskCvs, 0, 0);
+
+  // ── Main effect — effect texture clipped to stroke shape ──
+  drawMaskPath(w*1.1);
+  strokeMaskCtx.globalCompositeOperation = 'source-in';
+  strokeMaskCtx.drawImage(effectFrameCvs, 0, 0);
+  strokeMaskCtx.globalCompositeOperation = 'source-over';
+  targetCtx.drawImage(strokeMaskCvs, 0, 0);
+
+  // ── Specular band — bright rounded top, offset up-left ──
+  if (w > 6) {
+    drawMaskPath(clamp(w*0.40,2,22));
+    strokeMaskCtx.globalCompositeOperation = 'source-in';
+    strokeMaskCtx.fillStyle = 'rgba(255,255,255,0.32)'; strokeMaskCtx.fillRect(0,0,W,H);
+    strokeMaskCtx.globalCompositeOperation = 'source-over';
+    targetCtx.save(); targetCtx.translate(-w*0.05, -w*0.20);
+    targetCtx.drawImage(strokeMaskCvs, 0, 0); targetCtx.restore();
+  }
+
+  // ── Crown highlight — razor-thin bright line at peak ──
+  if (w > 8) {
+    drawMaskPath(clamp(w*0.10,1,5));
+    strokeMaskCtx.globalCompositeOperation = 'source-in';
+    strokeMaskCtx.fillStyle = 'rgba(255,255,255,0.70)'; strokeMaskCtx.fillRect(0,0,W,H);
+    strokeMaskCtx.globalCompositeOperation = 'source-over';
+    targetCtx.save(); targetCtx.translate(-w*0.03, -w*0.27);
+    targetCtx.drawImage(strokeMaskCvs, 0, 0); targetCtx.restore();
+  }
+
+  brushState.lastMid = mid;
+}
+
+function drawErase(x, y, r) {
+  layers.forEach(({ ctx }) => {
+    ctx.save();
+    const grad = ctx.createRadialGradient(x,y,0,x,y,r);
+    grad.addColorStop(0,'rgba(0,0,0,1)'); grad.addColorStop(0.60,'rgba(0,0,0,0.80)'); grad.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+}
+
+function updateDrips(dtSec) {
+  const gravity=32, flowDamp=Math.pow(0.992,dtSec/(1/60)), dryDamp=Math.pow(0.86,dtSec/(1/60));
+  for (let i = drips.length-1; i >= 0; i--) {
+    const d   = drips[i];
+    const ctx = layers[d.layerIdx].ctx;
+    const lifeW = d.life*d.life, damp = lerp(dryDamp,flowDamp,lifeW);
+    d.vy = d.vy*damp + gravity*dtSec*lifeW; d.vx *= damp;
+    d.x += d.vx*dtSec; d.y += d.vy*dtSec;
+    d.life -= d.decay*dtSec; d.alpha = d.maxAlpha*Math.max(0,d.life);
+    if (d.life <= 0 || d.y > H+20) { drips.splice(i,1); continue; }
+    ctx.beginPath(); ctx.arc(d.x,d.y, Math.max(1,d.r*Math.sqrt(Math.max(0,d.life))), 0,Math.PI*2);
+    ctx.fillStyle=d.color; ctx.globalAlpha=d.alpha; ctx.fill(); ctx.globalAlpha=1;
+  }
+}
+
+const mouseBrushState = { lastMid:null, smoothW:null };
+let mousePos = null, lastMousePos = null;
+
+function processPaint(dtMs) {
+  const paintColor    = activeEffect==='rainbow' ? rainbowColor : selectedColor;
+  const isEffectBrush = activeEffect==='liquid' && effectFrameCvs;
+
+  fingerBrushes.forEach(brush => {
+    const alpha = SMOOTH_ALPHA[brush.mode] ?? 0.38;
+    brush.drawPos.x += alpha*(brush.rawPos.x - brush.drawPos.x);
+    brush.drawPos.y += alpha*(brush.rawPos.y - brush.drawPos.y);
+    if (brush.prevDraw) {
+      const overrideW = brush.mode==='fist' ? FIST_W : brush.mode==='point' ? POINT_W : null;
+      const lctx      = layers[brush.layerIdx].ctx;
+      if (isEffectBrush) drawEffectBrushStroke(lctx, brush.drawPos, brush.prevDraw, brush, dtMs, overrideW);
+      else {
+        drawCurvedBrushStroke(lctx, brush.layerIdx, brush.drawPos, brush.prevDraw, brush, paintColor, dtMs, overrideW);
+        if (brush.mode==='fist' && Math.random()<0.38)
+          spawnDrip(brush.drawPos.x+(Math.random()-0.5)*FIST_W*0.5, brush.drawPos.y+FIST_W*0.45, paintColor, FIST_W, brush.layerIdx);
+      }
+    }
+    brush.prevDraw = { ...brush.drawPos };
+  });
+
+  if (handCt===0 && mouseBtn===1 && mousePos && lastMousePos) {
+    if (isEffectBrush) drawEffectBrushStroke(layers[2].ctx, mousePos, lastMousePos, mouseBrushState, dtMs);
+    else drawCurvedBrushStroke(layers[2].ctx, 2, mousePos, lastMousePos, mouseBrushState, paintColor, dtMs);
+  }
+  if (handCt===0 && mouseBtn===1 && mousePos) lastMousePos = { ...mousePos };
+  if (erasePos) drawErase(erasePos.x, erasePos.y, ERASE_R_BASE+audioSmooth*18);
+  updateDrips(dtMs*0.001);
+}
+
+function savePainting() {
+  const sc = createOff(W,H), sct = sc.getContext('2d');
+  const p  = BG_PALS[palIdx];
+  sct.fillStyle=`rgb(${p.bg[0]},${p.bg[1]},${p.bg[2]})`; sct.fillRect(0,0,W,H);
+  layers.forEach(l => sct.drawImage(l.canvas, 0, 0));
+  const a = document.createElement('a');
+  a.download='conductor-v11-painting.png'; a.href=sc.toDataURL('image/png'); a.click();
+}
+
+function clearAll() {
+  layers.forEach(l => l.ctx.clearRect(0,0,W,H));
+  drips.length=0;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  BACKGROUND
+//  Video on  → live mirrored camera feed (cover-fit)
+//  Video off → pure white (no effects, no orbs)
+// ═══════════════════════════════════════════════════════════
+function drawBackground() {
+  if (videoVisible && drawVideoCovered(mCtx, W, H)) return;
+  // Pure white when video is hidden or camera unavailable
+  mCtx.fillStyle = '#ffffff';
+  mCtx.fillRect(0, 0, W, H);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  GLASS SURFACE + EDGE
+// ═══════════════════════════════════════════════════════════
+function drawGlassSurface() {
+  mCtx.fillStyle='rgba(245,245,240,0.045)'; mCtx.fillRect(0,0,W,H);
+  const progress = (Date.now()*0.000032)%1;
+  const sg = mCtx.createLinearGradient(0,H*progress-H*0.07,W,H*progress+H*0.07);
+  sg.addColorStop(0,'rgba(255,255,255,0)'); sg.addColorStop(0.48,'rgba(255,255,255,0.015)');
+  sg.addColorStop(0.52,'rgba(255,255,255,0.038)'); sg.addColorStop(1,'rgba(255,255,255,0)');
+  mCtx.fillStyle=sg; mCtx.fillRect(0,0,W,H);
+}
+
+function drawGlassEdge() {
+  mCtx.strokeStyle='rgba(255,255,255,0.20)'; mCtx.lineWidth=2; mCtx.strokeRect(1.5,1.5,W-3,H-3);
+  const vg=mCtx.createRadialGradient(W/2,H/2,H*0.3,W/2,H/2,H*0.72);
+  vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,'rgba(0,0,0,0.06)');
+  mCtx.fillStyle=vg; mCtx.fillRect(0,0,W,H);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  3D LAYER RENDERING
+// ═══════════════════════════════════════════════════════════
+function drawPaintLayer() {
+  const absX=Math.abs(tiltX), absY=Math.abs(tiltY), absTot=Math.max(absX,absY);
+  if (absTot < 0.02) {
+    mCtx.filter='blur(3px)'; mCtx.globalAlpha=0.10;
+    layers.forEach(l => mCtx.drawImage(l.canvas,3,4));
+    mCtx.filter='none'; mCtx.globalAlpha=1;
+    layers.forEach(l => mCtx.drawImage(l.canvas,0,0));
+    return;
+  }
+  const thetaX=absX*MAX_TILT, thetaY=absY*MAX_TILT;
+  const sinX=Math.sin(thetaX)*Math.sign(tiltX||1), cosX=Math.cos(thetaX);
+  const sinY=Math.sin(thetaY)*Math.sign(tiltY||1), cosY=Math.cos(thetaY);
+  for (let i = 0; i < N_LAYERS; i++) {
+    const z       = (i-2)*LAYER_SEP;
+    const xScale  = cosY, yScale  = cosX;
+    const xOffset = W/2*(1-xScale)+z*sinY;
+    const yOffset = H/2*(1-yScale)+z*sinX;
+    const alpha = lerp(1.0, LAYER_FADE[i], absTot);
+    mCtx.globalAlpha = alpha;
+    mCtx.save(); mCtx.transform(xScale,0,0,yScale,xOffset,yOffset); mCtx.drawImage(layers[i].canvas,0,0); mCtx.restore();
+    mCtx.globalAlpha = 1;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  PALETTE UI
+//  — Monospace labels stay monospace (status/code style)
+//  — Swatch text labels also monospace (short all-caps)
+// ═══════════════════════════════════════════════════════════
+function palGeometry() {
+  const n=PAL_SWATCHES.length, ne=EFFECTS.length;
+  const colorH=n*SW_H+(n-1)*SW_GAP, effH=ne*SW_H+(ne-1)*SW_GAP;
+  const totalH=colorH+28+effH, sy=(H-totalH)/2;
+  return { sx:10, sy, effStartY:sy+colorH+28, colorH, effH, totalH, n, ne };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.arcTo(x+w,y,x+w,y+r,r);
+  ctx.lineTo(x+w,y+h-r); ctx.arcTo(x+w,y+h,x+w-r,y+h,r); ctx.lineTo(x+r,y+h);
+  ctx.arcTo(x,y+h,x,y+h-r,r); ctx.lineTo(x,y+r); ctx.arcTo(x,y,x+r,y,r); ctx.closePath();
+}
+
+function drawPaletteUI() {
+  const g = palGeometry();
+  mCtx.fillStyle='rgba(245,243,238,0.84)';
+  roundRect(mCtx, g.sx-6, g.sy-18, SW_W+14, g.totalH+36, 14); mCtx.fill();
+
+  mCtx.font='9px SF Mono,"Courier New",monospace'; mCtx.fillStyle='rgba(40,35,55,0.32)';
+  mCtx.fillText('COLOUR', g.sx+2, g.sy-6);
+  PAL_SWATCHES.forEach((col,i) => {
+    const y=g.sy+i*(SW_H+SW_GAP), isSel=col===selectedColor;
+    if (isSel) { const [cr,cg,cb]=hexParts(col); mCtx.shadowColor=`rgba(${cr},${cg},${cb},0.70)`; mCtx.shadowBlur=12; }
+    mCtx.fillStyle=col; roundRect(mCtx,g.sx,y,SW_W,SW_H,7); mCtx.fill();
+    mCtx.shadowBlur=0; mCtx.shadowColor='transparent';
+    if (isSel) {
+      mCtx.strokeStyle='rgba(255,255,255,0.88)'; mCtx.lineWidth=2.5;
+      roundRect(mCtx,g.sx-2,y-2,SW_W+4,SW_H+4,9); mCtx.stroke();
+      mCtx.fillStyle='rgba(255,255,255,0.80)';
+      mCtx.beginPath(); mCtx.moveTo(g.sx+SW_W+8,y+SW_H/2); mCtx.lineTo(g.sx+SW_W+3,y+SW_H/2-5); mCtx.lineTo(g.sx+SW_W+3,y+SW_H/2+5); mCtx.closePath(); mCtx.fill();
+    }
+  });
+
+  mCtx.font='9px SF Mono,monospace'; mCtx.fillStyle='rgba(40,35,55,0.32)';
+  mCtx.fillText('BRUSH FX', g.sx+2, g.effStartY-6);
+  EFFECTS.forEach((eff,i) => {
+    const y=g.effStartY+i*(SW_H+SW_GAP), isAct=eff.id===activeEffect;
+    if (eff.id==='rainbow') {
+      mCtx.globalAlpha=isAct?1:0.32;
+      const grad=mCtx.createLinearGradient(g.sx,y,g.sx+SW_W,y);
+      ['#FF0000','#FFAA00','#00EE44','#00AAFF','#BB00FF'].forEach((c,ci,arr)=>grad.addColorStop(ci/(arr.length-1),c));
+      mCtx.fillStyle=grad; roundRect(mCtx,g.sx,y,SW_W,SW_H,7); mCtx.fill();
+      mCtx.globalAlpha=1;
+    } else {
+      mCtx.fillStyle=isAct?eff.activeColor:eff.dimColor;
+      roundRect(mCtx,g.sx,y,SW_W,SW_H,7); mCtx.fill();
+    }
+    if (isAct) {
+      mCtx.shadowColor=eff.glowColor; mCtx.shadowBlur=14;
+      mCtx.strokeStyle='rgba(255,255,255,0.88)'; mCtx.lineWidth=2.5;
+      roundRect(mCtx,g.sx-2,y-2,SW_W+4,SW_H+4,9); mCtx.stroke();
+      mCtx.shadowBlur=0; mCtx.shadowColor='transparent';
+    }
+    mCtx.font='bold 9px SF Mono,monospace';
+    mCtx.fillStyle=isAct?'rgba(255,255,255,0.96)':'rgba(40,35,55,0.55)';
+    mCtx.fillText(eff.label, g.sx+5, y+SW_H/2+4);
+  });
+  mCtx.font='8px SF Mono,monospace'; mCtx.fillStyle='rgba(40,35,55,0.26)';
+  mCtx.fillText('CLICK', g.sx+10, g.effStartY+g.effH+14);
+}
+
+function handlePaletteClick(cx, cy) {
+  const g = palGeometry();
+  if (cx < g.sx || cx > g.sx+SW_W) return false;
+  if (cy >= g.sy && cy < g.sy+g.colorH) {
+    const idx = Math.floor((cy-g.sy)/(SW_H+SW_GAP));
+    if (idx >= 0 && idx < g.n) { setColor(PAL_SWATCHES[idx]); return true; }
+  }
+  if (cy >= g.effStartY && cy < g.effStartY+g.effH) {
+    const idx = Math.floor((cy-g.effStartY)/(SW_H+SW_GAP));
+    if (idx >= 0 && idx < g.ne) {
+      const eff = EFFECTS[idx];
+      activeEffect = (activeEffect === eff.id) ? null : eff.id;
+      updateColorChip(); return true;
+    }
+  }
+  return false;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  2D TILT PAD
+// ═══════════════════════════════════════════════════════════
+const tilt2DPad   = document.getElementById('tilt2DPad');
+const tilt2DThumb = document.getElementById('tilt2DThumb');
+const PAD_W=150, PAD_H=96;
+let isDraggingTilt = false;
+
+function setTiltFromPos(clientX, clientY) {
+  const rect = tilt2DPad.getBoundingClientRect();
+  const x = clamp(clientX-rect.left, 0, PAD_W);
+  const y = clamp(clientY-rect.top,  0, PAD_H);
+  tiltY = (x/PAD_W)*2-1; tiltX = (y/PAD_H)*2-1;
+  tilt2DThumb.style.left=`${(x/PAD_W)*100}%`;
+  tilt2DThumb.style.top =`${(y/PAD_H)*100}%`;
+}
+
+function resetTilt() {
+  tiltX=0; tiltY=0;
+  tilt2DThumb.style.left='50%'; tilt2DThumb.style.top='50%';
+}
+
+tilt2DPad.addEventListener('mousedown', e => {
+  isDraggingTilt=true; tilt2DPad.classList.add('dragging');
+  setTiltFromPos(e.clientX,e.clientY); e.stopPropagation();
+});
+tilt2DPad.addEventListener('dblclick', () => resetTilt());
+tilt2DPad.addEventListener('touchstart', e => {
+  isDraggingTilt=true; tilt2DPad.classList.add('dragging');
+  setTiltFromPos(e.touches[0].clientX,e.touches[0].clientY); e.preventDefault();
+}, { passive:false });
+
+document.addEventListener('mousemove',  e => { if (isDraggingTilt) setTiltFromPos(e.clientX,e.clientY); });
+document.addEventListener('touchmove',  e => { if (isDraggingTilt) setTiltFromPos(e.touches[0].clientX,e.touches[0].clientY); }, { passive:false });
+document.addEventListener('mouseup',    () => { isDraggingTilt=false; tilt2DPad.classList.remove('dragging'); });
+document.addEventListener('touchend',   () => { isDraggingTilt=false; tilt2DPad.classList.remove('dragging'); });
+
+// ═══════════════════════════════════════════════════════════
+//  CURSORS
+// ═══════════════════════════════════════════════════════════
+function drawCursors() {
+  const curColor = activeEffect==='rainbow' ? rainbowColor : selectedColor;
+  const [r,g,b]  = hexParts(curColor);
+  const isVidFx  = activeEffect==='liquid';
+
+  fingerBrushes.forEach(brush => {
+    const p = brush.drawPos;
+    if (brush.mode==='fist') {
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,FIST_W*0.5,0,Math.PI*2);
+      mCtx.strokeStyle=isVidFx?'rgba(255,255,255,0.55)':`rgba(${r},${g},${b},0.28)`; mCtx.lineWidth=3; mCtx.stroke();
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,7,0,Math.PI*2);
+      mCtx.fillStyle=isVidFx?'rgba(255,255,255,0.9)':`rgba(${r},${g},${b},0.85)`; mCtx.fill();
+    } else if (brush.mode==='point') {
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,5,0,Math.PI*2);
+      mCtx.strokeStyle=isVidFx?'rgba(255,255,255,0.9)':`rgba(${r},${g},${b},0.90)`; mCtx.lineWidth=1.5; mCtx.stroke();
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,1.5,0,Math.PI*2);
+      mCtx.fillStyle=isVidFx?'rgba(255,255,255,1)':`rgba(${r},${g},${b},1)`; mCtx.fill();
+    } else {
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,9,0,Math.PI*2);
+      mCtx.strokeStyle=isVidFx?'rgba(255,255,255,0.75)':`rgba(${r},${g},${b},0.75)`; mCtx.lineWidth=2; mCtx.stroke();
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,3,0,Math.PI*2);
+      mCtx.fillStyle=isVidFx?'rgba(255,255,255,1)':`rgba(${r},${g},${b},1)`; mCtx.fill();
+    }
+  });
+
+  if (handCt===0 && mouseBtn===1 && mousePos) {
+    mCtx.beginPath(); mCtx.arc(mousePos.x,mousePos.y,9,0,Math.PI*2);
+    mCtx.strokeStyle=isVidFx?'rgba(255,255,255,0.75)':`rgba(${r},${g},${b},0.75)`; mCtx.lineWidth=2; mCtx.stroke();
+    mCtx.beginPath(); mCtx.arc(mousePos.x,mousePos.y,3,0,Math.PI*2);
+    mCtx.fillStyle=isVidFx?'rgba(255,255,255,1)':`rgba(${r},${g},${b},1)`; mCtx.fill();
+  }
+
+  if (erasePos) {
+    const er=ERASE_R_BASE+audioSmooth*18;
+    mCtx.beginPath(); mCtx.arc(erasePos.x,erasePos.y,er,0,Math.PI*2);
+    mCtx.strokeStyle='rgba(255,80,80,0.5)'; mCtx.lineWidth=2;
+    mCtx.setLineDash([4,5]); mCtx.stroke(); mCtx.setLineDash([]);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  STATE + INPUT
+// ═══════════════════════════════════════════════════════════
+let t_global=0, lastTS=0, motionSpd=0.35, tSpd=0.35, mouseBtn=0;
+
+function setColor(col) { selectedColor=col; updateColorChip(); }
+
+function updateColorChip() {
+  const chip = document.getElementById('colorChip');
+  if      (activeEffect==='rainbow') chip.style.background='conic-gradient(red,yellow,lime,cyan,blue,magenta,red)';
+  else if (activeEffect==='liquid')  chip.style.background='linear-gradient(135deg,#ff0040,#00ddff,#0044ff)';
+  else chip.style.background = selectedColor;
+}
+
+document.addEventListener('mousemove', e => {
+  if (isDraggingTilt || handCt > 0) return;
+  if (mouseBtn===1) mousePos={ x:e.clientX, y:e.clientY };
+  if (mouseBtn===2) erasePos={ x:e.clientX, y:e.clientY };
+});
+document.addEventListener('mousedown', e => {
+  if (isDraggingTilt) return;
+  if (e.button===0) {
+    if (!handlePaletteClick(e.clientX,e.clientY)) {
+      mouseBtn=1;
+      if (handCt===0) { mousePos={x:e.clientX,y:e.clientY}; lastMousePos=null; mouseBrushState.lastMid=null; mouseBrushState.smoothW=null; }
+    }
+  }
+  if (e.button===2) { mouseBtn=2; if(handCt===0) erasePos={x:e.clientX,y:e.clientY}; }
+});
+document.addEventListener('mouseup', () => {
+  mouseBtn=0;
+  if (handCt===0) { mousePos=null; lastMousePos=null; mouseBrushState.lastMid=null; mouseBrushState.smoothW=null; erasePos=null; }
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+document.addEventListener('keydown', e => {
+  switch(e.key) {
+    case 'c': case 'C': clearAll(); break;
+    case 's': case 'S': savePainting(); break;
+    case 'v': case 'V': setVideoVisible(!videoVisible); break;
+    case '0': resetTilt(); break;
+    case ' ': e.preventDefault(); palIdx=(palIdx+1)%BG_PALS.length; elapsed=palIdx*PAL_DUR; fbReady=false; break;
+    case '1':case '2':case '3':case '4':case '5':
+    case '6':case '7':case '8':case '9': {
+      const ki=parseInt(e.key)-1; if(ki<PAL_SWATCHES.length) setColor(PAL_SWATCHES[ki]); break;
+    }
+  }
+});
+
+// VIDEO toggle row click
+document.getElementById('vidRow').addEventListener('click', () => setVideoVisible(!videoVisible));
+
+// ═══════════════════════════════════════════════════════════
+//  RENDER LOOP
+// ═══════════════════════════════════════════════════════════
+function frame(ts) {
+  requestAnimationFrame(frame);
+  const dt = lastTS ? Math.min(ts-lastTS,50) : 16;
+  lastTS=ts; t_global+=dt*0.001; elapsed+=dt;
+  tickAudio();
+  motionSpd = lerp(motionSpd, tSpd, 0.08);
+
+  const newPal = Math.floor(elapsed/PAL_DUR)%BG_PALS.length;
+  if (newPal !== palIdx) { palIdx=newPal; fbReady=false; }
+
+  if (activeEffect==='rainbow') {
+    rainbowHue   = (rainbowHue+dt*0.045)%360;
+    rainbowColor = hslToHex(rainbowHue, 1, 0.52);
+    document.getElementById('colorChip').style.background=`hsl(${rainbowHue.toFixed(0)},100%,52%)`;
+  }
+
+  updateEffectFrame(t_global);
+
+  // ── Face-driven tilt — yields to manual pad drag ────────
+  // Dead zones prevent neutral drift; only drives when face actually moves.
+  if (latestFaceLm && !isDraggingTilt) {
+    const DEAD_X = 0.09, DEAD_Y = 0.11;
+    const targetX = Math.abs(faceTiltX) < DEAD_X ? 0 : faceTiltX;
+    const targetY = Math.abs(faceTiltY) < DEAD_Y ? 0 : faceTiltY;
+    // Lerp rate adapts to gesture magnitude — faster when moving more deliberately
+    const mag  = Math.max(Math.abs(targetX), Math.abs(targetY));
+    const rate = lerp(0.04, 0.10, clamp(mag * 3, 0, 1));
+    tiltX = lerp(tiltX, targetX, rate);
+    tiltY = lerp(tiltY, targetY, rate);
+    // Keep thumb visual in sync
+    const tx = clamp((tiltY + 1) * 0.5, 0, 1);
+    const ty = clamp((tiltX + 1) * 0.5, 0, 1);
+    tilt2DThumb.style.left = `${tx * 100}%`;
+    tilt2DThumb.style.top  = `${ty * 100}%`;
+  }
+
+  const p = BG_PALS[palIdx];
+  mCtx.fillStyle=`rgb(${p.bg[0]},${p.bg[1]},${p.bg[2]})`; mCtx.fillRect(0,0,W,H);
+
+  drawBackground();
+  drawGlassSurface();
+  processPaint(dt);
+  drawPaintLayer();
+  drawCursors();
+  drawPaletteUI();
+  drawGlassEdge();
+  drawCameraOverlay();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════════════
+async function start() {
+  const intro = document.getElementById('intro');
+  intro.classList.add('fade');
+  setTimeout(() => { intro.style.display='none'; }, 800);
+  resize();
+  initFX();
+  setColor(selectedColor);
+  await initAudio();
+  initTracking();
+  requestAnimationFrame(frame);
+}
+
+document.getElementById('beginBtn').addEventListener('click', start);
+document.getElementById('saveBtn').addEventListener('click', savePainting);
+document.getElementById('clearBtn').addEventListener('click', clearAll);
+window.addEventListener('resize', () => { if (W) resize(); });
+</script>
+</body>
+</html>
