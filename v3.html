@@ -1,0 +1,2276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CONDUCTOR v48</title>
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+canvas#main { position: fixed; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+
+#camWrap {
+  position: fixed; bottom: 20px; right: 20px;
+  width: 280px; height: 210px;
+  border-radius: 12px; overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.22);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.22);
+  transition: opacity 0.5s; z-index: 50;
+}
+#camWrap.hidden { opacity: 0; pointer-events: none; }
+#camVid { display: none; }
+#camCvs { width: 280px; height: 210px; display: block; transform: scaleX(-1); }
+
+/* ── Shared button base ─────────────────────────────────── */
+.btn-base {
+  background: transparent; border: 1px solid rgba(255,255,255,0.15);
+  color: rgba(255,255,255,0.35); padding: 12px 22px;
+  font: 10px/1 'SF Mono',monospace; letter-spacing: 0.26em; text-transform: uppercase;
+  cursor: pointer; border-radius: 4px; transition: all 0.3s;
+}
+.btn-base:hover { border-color: rgba(255,255,255,0.40); color: rgba(255,255,255,0.72); }
+
+/* ── Bottom button bars ─────────────────────────────────── */
+/* Left bar: REC + SOUND — anchored away from tilt pad */
+#leftBtns {
+  position: fixed; bottom: 24px; left: 86px;
+  display: flex; gap: 12px; z-index: 50;
+}
+/* Right bar: CLEAR + SAVE — anchored left of camera */
+#rightBtns {
+  position: fixed; bottom: 24px; right: 320px;
+  display: flex; gap: 12px; z-index: 50;
+}
+
+#saveBtn {
+  background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.22);
+  color: rgba(255,255,255,0.88); padding: 12px 28px;
+  font: 10px/1 'SF Mono','Courier New',monospace;
+  letter-spacing: 0.26em; text-transform: uppercase;
+  cursor: pointer; border-radius: 4px; transition: all 0.25s;
+  box-shadow: 0 3px 14px rgba(0,0,0,0.40);
+}
+#saveBtn:hover { background: rgba(255,255,255,0.20); transform: translateY(-1px); }
+#saveBtn:active { transform: translateY(0); }
+
+#clearBtn { }  /* inherits .btn-base */
+#clearBtn:hover { }
+
+#soundBtn { }
+#soundBtn.muted { border-color: rgba(255,80,80,0.40); color: rgba(255,80,80,0.65); }
+#soundBtn.muted:hover { border-color: rgba(255,80,80,0.70); color: rgba(255,80,80,0.90); }
+
+#recBtn { }
+@keyframes recPulse { 0%,100%{opacity:1} 50%{opacity:0.35} }
+#recBtn.recording {
+  border-color: rgba(220,50,50,0.65); color: rgba(255,80,80,0.95);
+  animation: recPulse 1.1s ease-in-out infinite;
+}
+
+/* ── HUD ──────────────────────────────────────── */
+#hud {
+  position: fixed; top: 24px; left: 86px;
+  display: flex; flex-direction: column; gap: 13px; z-index: 50;
+}
+.si {
+  display: flex; align-items: center; gap: 12px;
+  color: rgba(255,255,255,0.42); font: 11px/1 'SF Mono','Courier New',monospace;
+  letter-spacing: 0.07em; pointer-events: none;
+}
+.si.clickable { pointer-events: auto; cursor: pointer; user-select: none; }
+.si.clickable:hover { color: rgba(255,255,255,0.80); }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: rgba(255,255,255,0.22); transition: background 0.5s, box-shadow 0.5s; flex-shrink: 0; }
+.dot.on { background: #22c55e; box-shadow: 0 0 9px rgba(34,197,94,0.55); }
+.dot.face-on { background: #00ccff; box-shadow: 0 0 9px rgba(0,200,255,0.60); }
+#meter { width: 160px; height: 3px; background: rgba(255,255,255,0.10); border-radius: 2px; overflow: hidden; margin-top: 2px; }
+#meterFill { height: 100%; width: 0%; background: rgba(255,255,255,0.42); border-radius: 2px; }
+#controls { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.ctrl-hint { font: 10px/1.55 'SF Mono',monospace; color: rgba(255,255,255,0.25); letter-spacing: 0.04em; }
+
+#colorChip {
+  position: fixed; top: 24px; right: 24px;
+  width: 36px; height: 36px; border-radius: 50%; background: #111;
+  border: 2.5px solid rgba(255,255,255,0.75); box-shadow: 0 2px 12px rgba(0,0,0,0.28);
+  transition: background 0.18s; z-index: 50;
+}
+
+/* ── 2D Tilt Pad ────────────────────────────────── */
+#tiltCtrl {
+  position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  z-index: 50; user-select: none;
+}
+#tilt2DPad {
+  width: 150px; height: 96px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 9px; position: relative; cursor: move;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.14) 0, rgba(255,255,255,0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.14) 0, rgba(255,255,255,0.14) 1px, transparent 1px);
+  background-size: 100% 1px, 1px 100%;
+  background-position: 0 50%, 50% 0;
+  background-repeat: no-repeat;
+}
+#tilt2DThumb {
+  position: absolute; width: 18px; height: 18px; border-radius: 50%;
+  background: rgba(255,255,255,0.28); border: 2px solid rgba(255,255,255,0.82);
+  transform: translate(-50%, -50%); left: 50%; top: 50%;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.40); pointer-events: none;
+  transition: background 0.15s;
+}
+#tilt2DPad.dragging #tilt2DThumb { background: rgba(255,255,255,0.55); }
+#tiltPadLabel {
+  font: 9px 'SF Mono',monospace; color: rgba(255,255,255,0.28);
+  letter-spacing: 0.14em; text-transform: uppercase;
+}
+#tiltAxisLabels {
+  display: flex; justify-content: space-between;
+  width: 150px; pointer-events: none;
+}
+.axis-lbl {
+  font: 8px 'SF Mono',monospace; color: rgba(255,255,255,0.22);
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+
+/* ── Intro ─────────────────────────────────────── */
+#intro {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(0,0,0,0.97); backdrop-filter: blur(20px);
+  z-index: 200; transition: opacity 0.8s;
+}
+#intro.fade { opacity: 0; pointer-events: none; }
+.i-title {
+  font: 200 3.2rem 'Inter', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  color: rgba(255,255,255,0.90); letter-spacing: 0.06em; margin-bottom: 32px;
+}
+.i-desc {
+  max-width: 460px; text-align: center;
+  color: rgba(255,255,255,0.52);
+  font: 15px/1.9 'Inter', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  margin-bottom: 40px;
+}
+.i-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px 40px;
+  margin-bottom: 44px; max-width: 500px; width: 100%; padding: 0 20px;
+}
+.i-cell { text-align: center; }
+.i-clabel { font: 9px/1 'SF Mono',monospace; color: rgba(255,255,255,0.32); letter-spacing: 0.18em; text-transform: uppercase; margin-bottom: 7px; }
+.i-cdesc {
+  font: 13px/1.5 'Inter', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  color: rgba(255,255,255,0.55);
+}
+#beginBtn {
+  background: transparent; border: 1px solid rgba(255,255,255,0.25);
+  color: rgba(255,255,255,0.65); padding: 14px 50px;
+  font: 10px 'SF Mono',monospace; letter-spacing: 0.28em; text-transform: uppercase;
+  cursor: pointer; border-radius: 2px; transition: all 0.35s;
+}
+#beginBtn:hover { border-color: rgba(255,255,255,0.65); color: rgba(255,255,255,0.95); background: rgba(255,255,255,0.05); }
+
+/* ── BPM drag controller (right side) ──────────────────── */
+#bpmCtrl {
+  position: fixed; right: 24px; top: 24px; bottom: 260px;
+  width: 50px; display: flex; flex-direction: column;
+  align-items: center; z-index: 50; cursor: ns-resize; user-select: none;
+}
+#bpmTopLabel {
+  font: 8px/1 'SF Mono',monospace; color: rgba(255,255,255,0.20);
+  letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 8px;
+}
+#bpmTrack {
+  flex: 1; width: 2px; background: rgba(255,255,255,0.10);
+  border-radius: 1px; position: relative; margin: 0;
+}
+#bpmHandle {
+  position: absolute; left: 50%; transform: translate(-50%, -50%);
+  width: 28px; height: 6px; border-radius: 3px;
+  background: rgba(255,255,255,0.65); cursor: ns-resize;
+  transition: background 0.15s;
+}
+#bpmCtrl:hover #bpmHandle, #bpmCtrl.dragging #bpmHandle {
+  background: rgba(255,255,255,0.92);
+}
+#bpmValue {
+  font: 14px/1 'SF Mono',monospace; color: rgba(255,200,100,0.80);
+  letter-spacing: 0.04em; margin-top: 10px; margin-bottom: 2px;
+}
+#bpmUnit {
+  font: 8px/1 'SF Mono',monospace; color: rgba(255,255,255,0.25);
+  letter-spacing: 0.18em; text-transform: uppercase;
+}
+
+/* ── Per-instrument reset buttons ───────────────────────── */
+#instResets {
+  display: flex; flex-direction: column; gap: 5px; margin-top: 12px;
+}
+.irBtn {
+  display: flex; align-items: center; gap: 7px;
+  background: transparent; border: 1px solid rgba(255,255,255,0.10);
+  color: rgba(255,255,255,0.38); padding: 5px 10px 5px 8px;
+  font: 8px/1 'SF Mono',monospace; letter-spacing: 0.18em; text-transform: uppercase;
+  cursor: pointer; border-radius: 3px; transition: all 0.2s; pointer-events: auto;
+}
+.irBtn:hover { border-color: rgba(255,80,60,0.55); color: rgba(255,90,70,0.85); }
+.irDot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.irX { opacity: 0.45; margin-left: auto; padding-left: 6px; }
+</style>
+</head>
+<body>
+
+<canvas id="main"></canvas>
+
+<div id="camWrap" class="hidden">
+  <video id="camVid" autoplay playsinline muted></video>
+  <canvas id="camCvs" width="280" height="210"></canvas>
+</div>
+
+<div id="colorChip"></div>
+<div id="leftBtns">
+  <button id="recBtn" class="btn-base">● REC</button>
+  <button id="soundBtn" class="btn-base">♪ SOUND</button>
+</div>
+<div id="rightBtns">
+  <button id="clearBtn" class="btn-base">CLEAR</button>
+  <button id="saveBtn">↓ SAVE IMAGE</button>
+</div>
+
+<div id="hud">
+  <div class="si"><span id="dMic" class="dot"></span>MICROPHONE</div>
+  <div class="si"><span id="dCam" class="dot"></span>CAMERA</div>
+  <div class="si"><span id="dHnd" class="dot"></span>HANDS</div>
+  <div class="si clickable" id="faceRow" title="Toggle face recognition">
+    <span id="dFac" class="dot"></span>FACE TRACK
+  </div>
+  <div id="meter"><div id="meterFill"></div></div>
+  <div id="controls">
+    <div class="ctrl-hint">ANY FINGER  — brush (slow=thick)</div>
+    <div class="ctrl-hint">POINT ☝     — fine brush</div>
+    <div class="ctrl-hint">FIST ✊      — heavy brush</div>
+    <div class="ctrl-hint">PINCH ✌     — eraser</div>
+    <div class="ctrl-hint">HOVER LEFT EDGE — colour panel</div>
+    <div class="ctrl-hint">FACE TILT/NOD — rotate 3D</div>
+    <div class="ctrl-hint">2D PAD ↙↗   — manual tilt</div>
+    <div class="ctrl-hint">COLOUR → INSTRUMENT · 1 each</div>
+    <div class="ctrl-hint">FAST = FORTE · SLOW = PIANO</div>
+    <div class="ctrl-hint">MATCHA/ASAGI — Y = pitch · fist = chord</div>
+    <div class="ctrl-hint">DRAG BPM SLIDER → TEMPO</div>
+  </div>
+  <div id="instResets"></div>
+</div>
+
+<!-- BPM Drag Controller -->
+<div id="bpmCtrl">
+  <div id="bpmTopLabel">fast</div>
+  <div id="bpmTrack">
+    <div id="bpmHandle"></div>
+  </div>
+  <div id="bpmValue">99</div>
+  <div id="bpmUnit">BPM</div>
+</div>
+
+<!-- 2D Tilt Pad -->
+<div id="tiltCtrl">
+  <div id="tiltAxisLabels">
+    <span class="axis-lbl">← H →</span>
+    <span class="axis-lbl">← V →</span>
+  </div>
+  <div id="tilt2DPad">
+    <div id="tilt2DThumb"></div>
+  </div>
+  <div id="tiltPadLabel">3D ROTATE · DBL-CLICK TO RESET</div>
+</div>
+
+<div id="intro">
+  <div class="i-title">CONDUCTOR</div>
+  <div class="i-grid">
+    <div class="i-cell">
+      <div class="i-clabel">Left hand · Right hand · separate palettes</div>
+      <div class="i-cdesc">Hover left edge = left palette · hover right edge = right palette · each hand picks its own instrument</div>
+    </div>
+    <div class="i-cell">
+      <div class="i-clabel">Dynamics</div>
+      <div class="i-cdesc">Brush speed drives volume — fast is forte, slow is pianissimo · ribbons drift off screen</div>
+    </div>
+    <div class="i-cell">
+      <div class="i-clabel">Green &amp; Blue — play pitch</div>
+      <div class="i-cdesc">Drag up for high notes, down for low · fist = chord · Rainbow = No Wave avant-garde noise</div>
+    </div>
+    <div class="i-cell">
+      <div class="i-clabel">Tilt · head or pad</div>
+      <div class="i-cdesc">Head tilt / nod · or drag the pad · double-tap to reset</div>
+    </div>
+  </div>
+  <button id="beginBtn">BEGIN</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/face_mesh.js" crossorigin="anonymous"></script>
+
+<script>
+'use strict';
+
+// ═══════════════════════════════════════════════════════════
+//  PALETTE
+// ═══════════════════════════════════════════════════════════
+// Japanese 2000s poster palette — 6 harmonised traditional colours
+// Kon (indigo), Beni (vermillion), Sakura, Matcha, Kinshu (amber), Asagi (light blue)
+const PAL_SWATCHES = [
+  '#1E3A5F',  // 1 · Kon        — deep indigo
+  '#C94030',  // 2 · Beni       — vermillion lacquer
+  '#D4849A',  // 3 · Sakura     — cherry blossom pink
+  '#6B9E78',  // 4 · Matcha     — soft sage green
+  '#C8924A',  // 5 · Kinshu     — warm amber gold
+  '#5B8FA8',  // 6 · Asagi      — pale blue-grey
+];
+const SW_W = 50, SW_H = 34, SW_GAP = 4;
+let leftColor  = '#1E3A5F';   // left hand active colour
+let rightColor = '#C94030';   // right hand active colour
+
+const EFFECTS = [
+  { id:'rainbow', label:'RAINBOW', dimColor:'rgba(200,120,50,0.18)', activeColor:'#FF6D00', glowColor:'rgba(255,160,50,0.7)' },
+];
+let leftEffect  = null;   // left hand effect
+let rightEffect = null;   // right hand effect
+
+// ── Palette slide (auto-hide, reveal on edge hover) ──
+const PAL_HIDDEN = -(SW_W + 28);   // fully offscreen left
+const PAL_HIDDEN_R = SW_W + 28;    // fully offscreen right
+let palSlideX    = PAL_HIDDEN;     // left palette current x offset
+let palTargetX   = PAL_HIDDEN;     // left palette lerp target
+let rightPalSlide  = PAL_HIDDEN_R; // right palette current x offset (0=visible)
+let rightPalTarget = PAL_HIDDEN_R; // right palette lerp target
+let rawMouseX    = 9999;           // tracked globally
+
+// ═══════════════════════════════════════════════════════════
+//  CANVAS + LAYERS
+// ═══════════════════════════════════════════════════════════
+const main = document.getElementById('main');
+const mCtx = main.getContext('2d');
+let W = 0, H = 0;
+
+const N_LAYERS   = 5;
+const LAYER_SEP  = 300;
+const MAX_TILT   = Math.PI / 2;
+const LAYER_FADE = [0.40, 0.70, 1.0, 0.70, 0.40];
+const LAYER_CYCLE = [2, 1, 3, 0, 4];
+let fingerSpawnCount = 0;
+
+// ── Ribbon system ─────────────────────────────────────────
+const ribbons       = [];
+const fingerRibbons = new Map();
+const RIBBON_GRAV        = 0;          // gravity removed — replaced by directional drift
+const RIBBON_DRIFT_FORCE = 0.004;      // per-frame push in ribbon's assigned direction (very slow drift)
+const DRIFT_DIRS = [{dx:0,dy:-1},{dx:0,dy:1},{dx:-1,dy:0},{dx:1,dy:0}]; // up,down,left,right
+let _driftIdx = 0;
+const RIBBON_DAMP    = 0.982;
+const RIBBON_FLUTTER = 0.005;          // reduced — less erratic wobble
+const RIBBON_SPRING  = 0.007;
+const MAX_RIBBONS    = 220;
+const MAX_PTS        = 900;
+const RIBBON_GRACE    = 1800; // long stickiness — finger can return within ~2 s without breaking ribbon
+let   fbReady        = false;
+
+let tiltX = 0, tiltY = 0;
+let faceEnabled = false;
+
+function createOff(w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; return c;
+}
+
+function resize() {
+  W = main.width  = window.innerWidth;
+  H = main.height = window.innerHeight;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UTILS
+// ═══════════════════════════════════════════════════════════
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+function rnd(lo, hi) { return lo + Math.random() * (hi - lo); }
+function hexParts(h) {
+  return [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+}
+function hslToHex(h, s, l) {
+  const c = s * (1 - Math.abs(2*l-1));
+  const k = n => (n + h/30) % 12;
+  const f = n => l - c/2 * Math.max(-1, Math.min(k(n)-3, Math.min(9-k(n), 1)));
+  const toHex = x => Math.round(x*255).toString(16).padStart(2,'0');
+  return '#'+toHex(f(0))+toHex(f(8))+toHex(f(4));
+}
+
+// ═══════════════════════════════════════════════════════════
+//  VIDEO COVER-MODE HELPER
+// ═══════════════════════════════════════════════════════════
+function getVideoCoverCrop(vW, vH, destW, destH) {
+  const vA = vW/vH, dA = destW/destH;
+  let sx, sy, sw, sh;
+  if (vA > dA) { sh = vH; sw = vH*dA; sx = (vW-sw)/2; sy = 0; }
+  else         { sw = vW; sh = vW/dA; sx = 0; sy = (vH-sh)/2; }
+  return { sx, sy, sw, sh };
+}
+
+function drawVideoCovered(ctx, destW, destH) {
+  if (!camVid || camVid.readyState < 2) return false;
+  const { sx, sy, sw, sh } = getVideoCoverCrop(
+    camVid.videoWidth||640, camVid.videoHeight||480, destW, destH
+  );
+  ctx.save();
+  ctx.translate(destW, 0); ctx.scale(-1, 1);
+  ctx.drawImage(camVid, sx, sy, sw, sh, 0, 0, destW, destH);
+  ctx.restore();
+  return true;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  AUDIO  (mic analyser)
+// ═══════════════════════════════════════════════════════════
+let analyser = null, freqArr = null, audioSmooth = 0;
+
+async function initAudio() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio:true, video:false });
+    const aC = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = aC.createAnalyser();
+    analyser.fftSize = 256; analyser.smoothingTimeConstant = 0.82;
+    aC.createMediaStreamSource(stream).connect(analyser);
+    freqArr = new Uint8Array(analyser.frequencyBinCount);
+    document.getElementById('dMic').classList.add('on');
+  } catch(e) { console.warn('No mic:', e); }
+}
+
+function tickAudio() {
+  if (!analyser) return;
+  analyser.getByteFrequencyData(freqArr);
+  let s = 0; for (let i = 0; i < freqArr.length; i++) s += freqArr[i];
+  const raw = s / freqArr.length / 255;
+  audioSmooth = audioSmooth * 0.92 + raw * 0.08;
+  document.getElementById('meterFill').style.width = (raw*100)+'%';
+}
+
+// ═══════════════════════════════════════════════════════════
+//  ACOUSTIC ENSEMBLE ENGINE  (v36a)
+//  8 instruments: drums · bass · cello · piano(low) ·
+//                 percussion · scratch · voice lo · voice hi
+//  One instrument per colour. Dynamics driven by brush speed.
+//  Slow = pianissimo · Fast = fortissimo
+// ═══════════════════════════════════════════════════════════
+
+const INST_POOL  = ['drums','bass','cello','piano','perc','scratch','voice_lo','voice_hi'];
+const INST_LABEL = { drums:'DR', bass:'BS', cello:'CL', piano:'ST', perc:'PC', scratch:'SC', voice_lo:'BG', voice_hi:'VH' };
+const INST_CLR   = { drums:'#8AAFCC',  bass:'#E87E6E',  cello:'#EEB8C8', piano:'#9DC9A4',
+                     perc:'#E0B870',  scratch:'#D4A8A0', voice_lo:'#88BBAA', voice_hi:'#EED8B0' };
+let COLOR_INST = {};  // assigned in initEnsemble()
+
+let   ensCtx     = null;
+let   masterBus  = null;   // shared gain bus → compressor → destination
+let   ensStep    = 0;
+let   ensTotal   = 0;
+let   ensNextT   = 0;
+let   dynVol     = 0.15;   // visual-speed → dynamics; updated in tickEnsemble()
+let   soundMuted = false;  // toggled by #soundBtn
+let   audioDestNode = null; // MediaStreamDestination for screen recording
+let   ensIntervalId = null; // setInterval handle — cleared on audio reset
+
+const ENS_BPM   = 90;             // default tempo (used as initial conductorBPM)
+const ENS_STEPS = 16;
+const ENS_LOOK  = 0.12;
+const ENS_FADE  = 3.8;
+
+// ── Live BPM — set by the right-side drag controller ─────────────────────
+const BPM_MIN = 30, BPM_MAX = 220, BPM_DEFAULT = 99;
+let conductorBPM    = BPM_DEFAULT; // controlled by the BPM slider
+let _cY             = null;      // previous Y centroid of active brushes
+let _cVY            = 0;         // smoothed Y-velocity (px / s)
+let _cPrevAbsVY     = 0;         // |VY| from last frame (peak detection)
+let _cBeatTimes     = [];        // ring buffer of detected beat timestamps
+let _cLastBeat      = 0;         // time of last beat (seconds)
+const C_VEL_MIN     = 95;        // px/s  — min |VY| to qualify as a stroke peak
+const C_BEAT_MIN    = 0.20;      // s     — min interval between beats (~300 BPM max)
+
+const instTime = {};
+INST_POOL.forEach(k => instTime[k] = 0);
+
+// ── Note pools — D Dorian (warm, expressive) ─────────────
+const midiHz = m => 440 * Math.pow(2,(m-69)/12);
+// D2 F2 G2 A2 C3 D3
+const BASS_NOTES   = [38,41,43,45,48,50, 38,43,45,38, 41,43,45,50,43,38].map(midiHz);
+// D3 F3 G3 A3 C4 D4
+const CELLO_NOTES  = [50,53,55,57,60,62, 50,55,57,53, 55,57,60,57,55,50].map(midiHz);
+// PIANO — diatonic thirds ABOVE each cello note in D Dorian (always consonant with cello)
+// D3→F3, F3→A3, G3→B3, A3→C4, C4→E4, D4→F4  (shared index with cello via ensTotal)
+const PIANO_NOTES  = [53,57,59,60,64,65, 53,59,60,57, 59,60,64,60,59,53].map(midiHz);
+// Bass guitar — D2 A2 D3 (one octave below cello, plucked bass register)
+const BG_NOTES     = [38,45,50, 38,41,45, 38,43,45,38, 41,43,45,41,38,43].map(midiHz);
+const VOICE_L_NOTES= BG_NOTES; // kept for compatibility; now drives bass guitar
+// D4 F4 A4 C5
+const VOICE_H_NOTES= [62,65,69,72, 62,65,69,62, 65,69,72,69, 65,62,65,69].map(midiHz);
+
+// ── 16-step patterns ─────────────────────────────────────
+const PAT_DRUMS   = [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0]; // kick every beat; snare on 5,13
+const PAT_BASS    = [1,0,0,0, 0,0,1,0, 1,0,0,0, 0,1,0,0];
+const PAT_CELLO   = [1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0]; // half-note sustain
+const PAT_PIANO   = [0,0,1,0, 0,1,0,0, 0,0,0,1, 0,1,0,0];
+const PAT_PERC    = [0,1,0,1, 0,1,0,1, 0,1,0,1, 0,1,0,1]; // 8th-note offbeat
+const PAT_SCRATCH = [0,0,0,0, 0,0,0,1, 0,0,0,0, 0,0,1,0]; // sparse
+const PAT_VOICE_L = [1,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0]; // whole note
+const PAT_VOICE_H = [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0]; // beats 2 & 4
+
+// soft saturation for drums
+const _distCurve = (() => {
+  const c=new Float32Array(256);
+  for(let i=0;i<256;i++){const x=i/128-1; c[i]=(3*x-x*x*x)/2;}
+  return c;
+})();
+
+// ── Synth: DRUMS (kick + snare) ───────────────────────────
+function playDrums(ctx, step, t, vol) {
+  const sat=ctx.createWaveShaper(); sat.curve=_distCurve;
+  const ko=ctx.createOscillator(), kg=ctx.createGain();
+  ko.frequency.setValueAtTime(82,t); ko.frequency.exponentialRampToValueAtTime(36,t+0.14);
+  kg.gain.setValueAtTime(vol*0.95,t); kg.gain.exponentialRampToValueAtTime(0.001,t+0.32);
+  ko.connect(kg); kg.connect(sat); sat.connect(masterBus);
+  ko.start(t); ko.stop(t+0.38);
+  if (step===4 || step===12) {   // snare on beats 2 & 4
+    const sr=ctx.sampleRate;
+    const buf=ctx.createBuffer(1,sr*0.15|0,sr);
+    const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+    const src=ctx.createBufferSource(); src.buffer=buf;
+    const hp=ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=1200;
+    const sg=ctx.createGain();
+    sg.gain.setValueAtTime(vol*0.52,t); sg.gain.exponentialRampToValueAtTime(0.001,t+0.15);
+    src.connect(hp); hp.connect(sg); sg.connect(masterBus); src.start(t); src.stop(t+0.20);
+  }
+}
+
+// ── Synth: BASS (deep triangle) ───────────────────────────
+function playBass(ctx, freq, t, dur, vol) {
+  const o=ctx.createOscillator(); o.type='triangle'; o.frequency.value=freq;
+  const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=240;
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.001,t);
+  g.gain.linearRampToValueAtTime(vol*0.80,t+0.018);
+  g.gain.setValueAtTime(vol*0.65,t+0.08);
+  g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(lp); lp.connect(g); g.connect(masterBus); o.start(t); o.stop(t+dur+0.05);
+}
+
+// ── Synth: CELLO (bowed sawtooth + vibrato) ───────────────
+function playCello(ctx, freq, t, dur, vol) {
+  const o=ctx.createOscillator(); o.type='sawtooth'; o.frequency.value=freq;
+  const vib=ctx.createOscillator(); vib.frequency.value=5.5;
+  const vibG=ctx.createGain(); vibG.gain.value=freq*0.012;
+  vib.connect(vibG); vibG.connect(o.frequency);
+  const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=920; lp.Q.value=1.2;
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.001,t);
+  g.gain.linearRampToValueAtTime(vol*0.50,t+0.10);
+  g.gain.setValueAtTime(vol*0.45,t+dur*0.82);
+  g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(lp); lp.connect(g); g.connect(masterBus);
+  o.start(t); vib.start(t); o.stop(t+dur+0.12); vib.stop(t+dur+0.12);
+}
+
+// ── Synth: BRANCA CLUSTER STAB (No Wave — from rainbow engine, pitch-responsive) ──
+// freq from finger Y → base pitch of the cluster (drag up = higher, down = lower)
+function playPiano(ctx, freq, t, dur, vol) {
+  // Dissonant cluster: root + minor-2nd + tritone — maximally dissonant voicing
+  const clusterFreqs = [freq, freq * 1.0595, freq * 1.4142];
+  const stabDur = Math.min(dur, 0.44);
+  clusterFreqs.forEach(cf => {
+    // Each cluster tone = 3 detuned saws — same as rainbow stab engine
+    [-0.018, 0, 0.021].forEach(detuneFrac => {
+      const o  = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.value = cf * (1 + detuneFrac);
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 160;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';  lp.frequency.value = 4200;
+      const g  = ctx.createGain();
+      g.gain.setValueAtTime(vol * 0.20, t);
+      g.gain.setValueAtTime(vol * 0.14, t + 0.04);             // bite → sustain
+      g.gain.exponentialRampToValueAtTime(vol * 0.06, t + 0.20);
+      g.gain.exponentialRampToValueAtTime(0.001, t + stabDur);  // Branca sustain
+      o.connect(hp); hp.connect(lp); lp.connect(g); g.connect(masterBus);
+      o.start(t); o.stop(t + stabDur + 0.04);
+    });
+  });
+}
+
+// ── Synth: PERCUSSION (shaker + conga) ────────────────────
+function playPerc(ctx, t, vol) {
+  const sr=ctx.sampleRate;
+  const buf=ctx.createBuffer(1,sr*0.07|0,sr);
+  const d=buf.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const src=ctx.createBufferSource(); src.buffer=buf;
+  const bp=ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=4800; bp.Q.value=3.5;
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(vol*0.20,t); g.gain.exponentialRampToValueAtTime(0.001,t+0.07);
+  src.connect(bp); bp.connect(g); g.connect(masterBus); src.start(t); src.stop(t+0.10);
+  const co=ctx.createOscillator(); co.type='sine';
+  co.frequency.setValueAtTime(200,t); co.frequency.exponentialRampToValueAtTime(90,t+0.09);
+  const cg=ctx.createGain();
+  cg.gain.setValueAtTime(vol*0.32,t); cg.gain.exponentialRampToValueAtTime(0.001,t+0.12);
+  co.connect(cg); cg.connect(masterBus); co.start(t); co.stop(t+0.16);
+}
+
+// ── Synth: SCRATCH (vinyl scratch noise burst) ────────────
+function playScratch(ctx, t, vol) {
+  const sr=ctx.sampleRate, dur=0.24;
+  const buf=ctx.createBuffer(1,sr*dur|0,sr);
+  const d=buf.getChannelData(0);
+  for(let i=0;i<d.length;i++) { const env=Math.sin(Math.PI*i/d.length); d[i]=(Math.random()*2-1)*env; }
+  const src=ctx.createBufferSource(); src.buffer=buf;
+  const bp=ctx.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1400; bp.Q.value=5;
+  const hp=ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=500;
+  const g=ctx.createGain(); g.gain.value=vol*0.70;
+  src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(masterBus); src.start(t); src.stop(t+dur+0.05);
+}
+
+// ── Synth: REESE BASS (distorted — adapted from No Wave rainbow engine) ────────
+// finger Y → freq (D2–D3 register, ~73–147 Hz)
+function playVoiceLo(ctx, freq, t, dur, vol) {
+  // Three detuned oscillators — Reese character: thick, growling, angular
+  const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = freq;
+  const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = freq * 1.022;
+  const o3 = ctx.createOscillator(); o3.type = 'square';   o3.frequency.value = freq * 0.5;
+
+  // Hard waveshaper distortion — angular, aggressive
+  const wsCurve = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const x = (i * 2 / 255) - 1;
+    wsCurve[i] = Math.tanh(x * 2.8);
+  }
+  const ws = ctx.createWaveShaper(); ws.curve = wsCurve;
+
+  // Heavy resonant LPF sweep — scaled to finger frequency range
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(freq * 0.9,  t);               // start below fundamental
+  lp.frequency.exponentialRampToValueAtTime(freq * 4.5, t + 0.18); // crawl open
+  lp.frequency.exponentialRampToValueAtTime(freq * 1.4, t + dur * 0.80); // close dark
+  lp.Q.value = 7.5;  // strong resonance for the growl
+
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(vol * 1.05, t);
+  g.gain.exponentialRampToValueAtTime(vol * 0.72, t + 0.05);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+  o1.connect(ws); o2.connect(ws); o3.connect(ws);
+  ws.connect(lp); lp.connect(g); g.connect(masterBus);
+
+  const stop = t + dur + 0.06;
+  o1.start(t); o2.start(t); o3.start(t);
+  o1.stop(stop); o2.stop(stop); o3.stop(stop);
+}
+
+// ── Synth: VOICE HIGH (formant 'ah') ─────────────────────
+function playVoiceHi(ctx, freq, t, dur, vol) {
+  const o=ctx.createOscillator(); o.type='sawtooth'; o.frequency.value=freq;
+  const vib=ctx.createOscillator(); vib.frequency.value=5.0;
+  const vibG=ctx.createGain(); vibG.gain.value=freq*0.009;
+  vib.connect(vibG); vibG.connect(o.frequency);
+  const f1=ctx.createBiquadFilter(); f1.type='bandpass'; f1.frequency.value=820; f1.Q.value=5;
+  const f2=ctx.createBiquadFilter(); f2.type='bandpass'; f2.frequency.value=1250; f2.Q.value=4;
+  const g1=ctx.createGain(); g1.gain.value=0.55;
+  const g2=ctx.createGain(); g2.gain.value=0.35;
+  const mg=ctx.createGain();
+  mg.gain.setValueAtTime(0.001,t);
+  mg.gain.linearRampToValueAtTime(vol*0.32,t+0.10);
+  mg.gain.setValueAtTime(vol*0.28,t+dur*0.78);
+  mg.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  mg.connect(masterBus);
+  o.connect(f1); f1.connect(g1); g1.connect(mg);
+  o.connect(f2); f2.connect(g2); g2.connect(mg);
+  o.start(t); vib.start(t); o.stop(t+dur+0.12); vib.stop(t+dur+0.12);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  REAL-TIME FINGER INSTRUMENTS  (v42)
+//
+//  Piano (matcha) + Bass Guitar (asagi):
+//    · 1 finger  → 1 note at Y-mapped pitch; holds silently, no retrigger
+//    · finger tap → lift + re-touch fires the note again (state pruned on lift)
+//    · finger drag → fires new note each time Y crosses a pitch zone boundary
+//    · fist       → chord (root + diatonic 3rd + 5th), louder,
+//                   re-strikes every 0.28 s for a heavy pounding feel
+//
+//  Screen top = highest note, screen bottom = lowest note.
+// ═══════════════════════════════════════════════════════════
+
+const DORIAN_SEMIS   = [0,2,3,5,7,9,10,12]; // D E F G A B C D
+function buildDorianScale(rootMidi, octaves) {
+  const notes = [];
+  for (let o = 0; o < octaves; o++)
+    DORIAN_SEMIS.forEach(s => notes.push(rootMidi + o*12 + s));
+  notes.push(rootMidi + octaves*12); // cap note
+  return notes;
+}
+// Piano:       D3(50) → D5(74),  2 octaves = 17 notes
+// Bass guitar: D2(38) → D3(50),  1 octave  =  9 notes
+const PIANO_SCALE = buildDorianScale(50, 2);
+const BG_SCALE    = buildDorianScale(38, 1);
+
+const PIANO_COLOR_HEX = '#6B9E78'; // matcha
+const BG_COLOR_HEX    = '#5B8FA8'; // asagi
+
+const fingerInstState = {};  // key → { midi, playedAt }
+
+function yToScaleIdx(screenY, noteArr) {
+  const norm = 1 - clamp(screenY / H, 0, 1); // 0=bottom/low, 1=top/high
+  return Math.max(0, Math.min(noteArr.length - 1, Math.round(norm * (noteArr.length - 1))));
+}
+
+function tickFingerInstruments() {
+  if (!ensCtx || soundMuted) return;
+  const now = ensCtx.currentTime;
+
+  fingerRibbons.forEach((ribbon, key) => {
+    const col = ribbon.color;
+    let noteArr = null, playFn = null, dur = 0;
+    if      (col === PIANO_COLOR_HEX) { noteArr=PIANO_SCALE; playFn=playPiano;   dur=0.55; } // heavy bass drum
+    else if (col === BG_COLOR_HEX)    { noteArr=BG_SCALE;    playFn=playVoiceLo; dur=0.52; }
+    if (!noteArr) return;
+
+    // Resolve Y position and gesture mode
+    let brushY, brushMode = 'finger';
+    if (key === 'mouse') {
+      if (!mousePos) return;
+      brushY = mousePos.y;
+    } else {
+      const brush = fingerBrushes.get(key);
+      if (!brush) return;
+      brushY    = brush.drawPos.y;
+      brushMode = brush.mode;   // 'finger' | 'point' | 'fist'
+    }
+
+    const idx   = yToScaleIdx(brushY, noteArr);
+    const midi  = noteArr[idx];
+    const state = fingerInstState[key];
+    const isNew = !state;
+    const zoneChanged = state && state.midi !== midi;
+
+    if (brushMode === 'fist') {
+      // ── FIST: chord root+3rd+5th, louder, re-strikes every 0.28 s ──────
+      const fistExpired = state && (now - state.playedAt) >= 0.28;
+      if (isNew || zoneChanged || fistExpired) {
+        const vol = Math.min(1.0, Math.max(0.40, dynVol * 1.7));
+        const i3  = Math.min(idx + 2, noteArr.length - 1);
+        const i5  = Math.min(idx + 4, noteArr.length - 1);
+        playFn(ensCtx, midiHz(noteArr[idx]), now,       dur, vol);
+        playFn(ensCtx, midiHz(noteArr[i3]),  now+0.03,  dur, vol * 0.72);
+        playFn(ensCtx, midiHz(noteArr[i5]),  now+0.06,  dur, vol * 0.60);
+        fingerInstState[key] = { midi, playedAt: now };
+      }
+    } else {
+      // ── SINGLE FINGER: 1 note, fires only on new touch or zone crossing ──
+      // tap  = lift then re-touch  → isNew = true   → fires
+      // drag = Y crosses a zone    → zoneChanged     → fires
+      // hold = same zone, same key → nothing (silent sustain)
+      if (isNew || zoneChanged) {
+        const vol = Math.max(0.22, dynVol);
+        playFn(ensCtx, midiHz(midi), now, dur, vol);
+        fingerInstState[key] = { midi, playedAt: now };
+      }
+    }
+  });
+
+  // Prune state for fingers that have lifted (ribbon gone from fingerRibbons)
+  Object.keys(fingerInstState).forEach(k => {
+    if (!fingerRibbons.has(k)) delete fingerInstState[k];
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CONDUCTOR TEMPO ENGINE  (v45)
+//  Detects the rhythm of finger strokes and extracts a live BPM.
+//  Algorithm: smooth Y-velocity centroid of all active brushes;
+//  detect local peaks (= beat strokes); average last 4 intervals.
+// ═══════════════════════════════════════════════════════════
+
+function updateConductorTempo(dt) {
+  if (fingerBrushes.size === 0) { _cY = null; return; }
+
+  // Centroid Y of all active brushes
+  let sumY = 0, cnt = 0;
+  fingerBrushes.forEach(b => { sumY += b.drawPos.y; cnt++; });
+  const curY = sumY / cnt;
+
+  const now = performance.now() * 0.001;
+  const dts = Math.max(dt * 0.001, 0.001);
+
+  // Stale guard: if no beat for >3 s, reset beat buffer so old times
+  // don't pollute a new conducting session
+  if (now - _cLastBeat > 3.0) _cBeatTimes = [];
+
+  if (_cY !== null) {
+    const rawVY = (curY - _cY) / dts;          // px / s
+    _cVY        = lerp(_cVY, rawVY, 0.28);      // smooth velocity
+
+    const absNow  = Math.abs(_cVY);
+    const absPrev = _cPrevAbsVY;
+
+    // Peak detection: speed was above threshold and has now clearly dropped —
+    // we just passed the apex of a stroke.
+    if (absPrev > C_VEL_MIN &&
+        absNow  < absPrev * 0.68 &&
+        (now - _cLastBeat) > C_BEAT_MIN) {
+
+      _cBeatTimes.push(now);
+      _cLastBeat = now;
+      if (_cBeatTimes.length > 4) _cBeatTimes.shift(); // keep last 4 beats
+
+      if (_cBeatTimes.length >= 2) {
+        // Average interval between consecutive detected beats
+        let total = 0;
+        for (let i = 1; i < _cBeatTimes.length; i++)
+          total += _cBeatTimes[i] - _cBeatTimes[i - 1];
+        const avgInterval = total / (_cBeatTimes.length - 1);
+        const newBPM      = clamp(60 / avgInterval, 30, 240);
+        // Smooth tempo change so sudden jitter doesn't cause chaos
+        conductorBPM      = lerp(conductorBPM, newBPM, 0.42);
+
+        // Update HUD readout
+        const el = document.getElementById('bpmDisplay');
+        if (el) el.textContent = `♩ ${Math.round(conductorBPM)} BPM`;
+      }
+    }
+    _cPrevAbsVY = absNow;
+  }
+  _cY = curY;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  NO WAVE / DOWNTOWN NYC ENGINE  (v49) — fires when RAINBOW is active
+//  Avant-garde, dissonant, asymmetric — Glenn Branca / Teenage Jesus /
+//  DNA / early Sonic Youth — lurching rhythms, industrial thuds, cluster chords.
+// ═══════════════════════════════════════════════════════════
+
+// 16-step patterns — angular, never 4-on-the-floor, irregular densities
+const PAT_TK = [1,0,0,0, 0,1,0,0, 1,0,0,1, 0,0,0,0]; // kick  — lurching, avoids 4/4
+const PAT_TH = [0,0,1,0, 1,0,0,1, 0,0,1,0, 0,1,0,0]; // metal noise — syncopated clusters
+const PAT_TO = [0,0,0,0, 0,0,0,1, 0,0,0,0, 0,0,1,0]; // metal scrape — very sparse
+const PAT_TC = [0,0,0,1, 0,0,0,0, 0,0,1,0, 0,0,0,0]; // clash — against the kick
+const PAT_TB = [1,0,0,0, 0,0,1,0, 0,0,0,0, 1,0,0,1]; // bass  — sparse, heavy, lurching
+const PAT_TS = [0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,1]; // cluster stab — very sparse
+
+// Dark, low bass pitches — F1, D1, G1, A#1 register (modal / chromatic)
+const TECHNO_BASS_NOTES = [29,29,34,29, 31,29,36,26].map(midiHz);
+// Dissonant cluster voicings — tritones, aug 4ths, chromatic crunches
+const TECHNO_STAB_NOTES = [
+  [60, 61, 66],   // C4, C#4, F#4  — chromatic + tritone
+  [58, 62, 65],   // A#3, D4, F4   — quartal with flat-5
+  [57, 61, 64],   // A3, C#4, E4   — augmented triad
+  [55, 60, 61],   // G3, C4, C#4   — chromatic semitone crunch
+];
+
+let technoNextT  = 0, technoStep = 0;
+let technoBassI  = 0, technoStabI = 0;
+
+function playTechnoKick(ctx, t, vol) {
+  // Heavy industrial sub thud — slow pitch sweep, distorted, very heavy
+  const o = ctx.createOscillator(); o.type = 'sine';
+  o.frequency.setValueAtTime(90, t);
+  o.frequency.exponentialRampToValueAtTime(32, t + 0.14);   // slower, heavier sweep
+  o.frequency.exponentialRampToValueAtTime(25, t + 0.70);
+
+  // Soft-clip waveshaper for gritty sub distortion
+  const wsCurve = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const x = (i * 2 / 255) - 1;
+    wsCurve[i] = Math.tanh(x * 3.8);
+  }
+  const ws = ctx.createWaveShaper(); ws.curve = wsCurve;
+
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(vol * 1.7, t);
+  g.gain.exponentialRampToValueAtTime(vol * 0.55, t + 0.10);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.80);
+
+  // Heavy noise burst (industrial impact, longer than a click)
+  const bufLen = ctx.sampleRate * 0.055 | 0;
+  const cbuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+  const cd = cbuf.getChannelData(0);
+  for (let i = 0; i < bufLen; i++) cd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufLen, 1.2);
+  const click = ctx.createBufferSource(); click.buffer = cbuf;
+  const cg = ctx.createGain(); cg.gain.value = vol * 1.1;
+  click.connect(cg); cg.connect(masterBus);
+
+  o.connect(ws); ws.connect(g); g.connect(masterBus);
+  o.start(t); o.stop(t + 0.85);
+  click.start(t); click.stop(t + 0.06);
+}
+
+function playTechnoHat(ctx, t, vol, open) {
+  // Harsh metallic noise burst — detuned square oscillator cluster + noise
+  const dur = open ? 0.40 : 0.09;
+  // Cluster of detuned squares for metallic ring (junk percussion feel)
+  const freqs = [523, 587, 698, 784, 932];
+  freqs.forEach(f => {
+    const o = ctx.createOscillator(); o.type = 'square';
+    o.frequency.value = f * (0.97 + Math.random() * 0.06);
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass';
+    hp.frequency.value = 1600; hp.Q.value = 1.0;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol * 0.072, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(hp); hp.connect(g); g.connect(masterBus);
+    o.start(t); o.stop(t + dur + 0.02);
+  });
+  // Noise layer underneath
+  const nLen = ctx.sampleRate * dur | 0;
+  const buf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < nLen; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / nLen, open ? 0.45 : 1.1);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3200; bp.Q.value = 0.75;
+  const ng = ctx.createGain(); ng.gain.value = vol * (open ? 0.38 : 0.46);
+  src.connect(bp); bp.connect(ng); ng.connect(masterBus);
+  src.start(t); src.stop(t + dur + 0.01);
+}
+
+function playTechnoClap(ctx, t, vol) {
+  // Metal crash/scrape — extended noise burst with peaking resonance + low thud
+  const dur = 0.22;
+  const bufLen = ctx.sampleRate * dur | 0;
+  const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let j = 0; j < bufLen; j++) d[j] = (Math.random() * 2 - 1) * Math.exp(-j / bufLen * 4.5);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  // Metallic resonant coloring
+  const pk = ctx.createBiquadFilter(); pk.type = 'peaking';
+  pk.frequency.value = 1100; pk.Q.value = 4.5; pk.gain.value = 9;
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 350;
+  const g = ctx.createGain(); g.gain.value = vol * 0.88;
+  src.connect(pk); pk.connect(hp); hp.connect(g); g.connect(masterBus);
+  src.start(t); src.stop(t + dur + 0.05);
+  // Low metallic thud overtones — dissonant minor cluster
+  [175, 220, 265].forEach(f => {
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(vol * 0.22, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    o.connect(og); og.connect(masterBus);
+    o.start(t); o.stop(t + 0.09);
+  });
+}
+
+function playTechnoReese(ctx, t, vol, sd) {
+  // Heavily distorted angular bass — thick detuned saws + sub square + hard resonant filter
+  const freq = TECHNO_BASS_NOTES[technoBassI++ % TECHNO_BASS_NOTES.length];
+  const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = freq;
+  const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = freq * 1.024; // wider detune
+  const o3 = ctx.createOscillator(); o3.type = 'square';   o3.frequency.value = freq * 0.5;  // sub weight
+
+  // Hard waveshaper distortion — angular, aggressive
+  const wsCurve = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    const x = (i * 2 / 255) - 1;
+    wsCurve[i] = Math.tanh(x * 2.8);
+  }
+  const ws = ctx.createWaveShaper(); ws.curve = wsCurve;
+
+  // Heavy resonant LPF — darker opening, stays closed longer
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(150, t);
+  lp.frequency.exponentialRampToValueAtTime(550, t + 0.22);    // slow crawl open
+  lp.frequency.exponentialRampToValueAtTime(100, t + sd * 3.5); // close dark
+  lp.Q.value = 8;  // strong resonance for that wah-like growl
+
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(vol * 1.05, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + sd * 4.5);
+
+  o1.connect(ws); o2.connect(ws); o3.connect(ws);
+  ws.connect(lp); lp.connect(g); g.connect(masterBus);
+
+  o1.start(t); o2.start(t); o3.start(t);
+  const stop = t + sd * 5;
+  o1.stop(stop); o2.stop(stop); o3.stop(stop);
+}
+
+function playTechnoStab(ctx, t, vol) {
+  // Glenn Branca / No Wave cluster chord — dense detuned saws, dissonant voicings, sustained
+  const chord = TECHNO_STAB_NOTES[technoStabI++ % TECHNO_STAB_NOTES.length];
+  chord.forEach((midi) => {
+    // Each pitch = 3 detuned saws (wide chorus/unison cluster)
+    [-0.018, 0, 0.021].forEach(detuneFrac => {
+      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.value = midiHz(midi) * (1 + detuneFrac);
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 160;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(vol * 0.17, t);
+      g.gain.setValueAtTime(vol * 0.13, t + 0.04);           // bite then sustain
+      g.gain.exponentialRampToValueAtTime(vol * 0.06, t + 0.20);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);  // longer — Branca sustain
+      o.connect(hp); hp.connect(lp); lp.connect(g); g.connect(masterBus);
+      o.start(t); o.stop(t + 0.46);
+    });
+  });
+}
+
+function technoScheduler() {
+  if (!ensCtx) return;
+  // Only run when a rainbow ribbon is visible (active or fading)
+  const rainbowOn = ribbons.some(r => r.instKey === '__rainbow__' && (r.alpha ?? 0) > 0.01);
+  if (!rainbowOn) {
+    technoNextT = ensCtx.currentTime + 0.05; // keep clock ready
+    return;
+  }
+  const sd  = 60 / conductorBPM / 4;   // live 16th-note, follows conductor tempo
+  const vol = Math.max(0.30, dynVol);
+  while (technoNextT < ensCtx.currentTime + ENS_LOOK) {
+    const t = technoNextT, s = technoStep;
+    if (PAT_TK[s]) playTechnoKick (ensCtx, t, vol);
+    if (PAT_TH[s]) playTechnoHat  (ensCtx, t, vol * 0.75, false);
+    if (PAT_TO[s]) playTechnoHat  (ensCtx, t, vol * 0.55, true);
+    if (PAT_TC[s]) playTechnoClap (ensCtx, t, vol * 0.82);
+    if (PAT_TB[s]) playTechnoReese(ensCtx, t, vol * 0.78, sd);
+    if (PAT_TS[s]) playTechnoStab (ensCtx, t, vol * 0.60);
+    technoNextT += sd;
+    technoStep = (technoStep + 1) % 16;
+  }
+}
+
+// ── Master step scheduler ─────────────────────────────────
+function scheduleStep(step, t) {
+  // Rainbow mode hands off entirely to technoScheduler — skip normal instruments
+  const rainbowOn = ribbons.some(r => r.instKey === '__rainbow__' && (r.alpha ?? 0) > 0.01);
+  if (rainbowOn) return;
+
+  const sd = 60 / conductorBPM / 4;  // live 16th-note duration from conductor tempo
+  const v  = instTime, n = ensTotal;
+  const vol = (inst) => Math.min(1, v[inst]/ENS_FADE) * dynVol;
+
+  if (v.drums   >0 && PAT_DRUMS  [step]) playDrums  (ensCtx, step, t, vol('drums'));
+  if (v.bass    >0 && PAT_BASS   [step]) playBass   (ensCtx, BASS_NOTES  [n%BASS_NOTES.length],   t, sd*1.85, vol('bass'));
+  if (v.cello   >0 && PAT_CELLO  [step]) playCello  (ensCtx, CELLO_NOTES [n%CELLO_NOTES.length],  t, sd*7.8,  vol('cello'));
+  // piano + voice_lo (bass guitar) are now finger-controlled (tickFingerInstruments) — not sequenced
+  if (v.perc    >0 && PAT_PERC   [step]) playPerc   (ensCtx, t, vol('perc'));
+  if (v.scratch >0 && PAT_SCRATCH[step]) playScratch(ensCtx, t, vol('scratch'));
+  if (v.voice_hi>0 && PAT_VOICE_H[step]) playVoiceHi(ensCtx, VOICE_H_NOTES[n%VOICE_H_NOTES.length], t, sd*7,  vol('voice_hi'));
+}
+
+function ensScheduler() {
+  if (!ensCtx) return;
+  const sd = 60 / conductorBPM / 4;  // live 16th-note
+  while (ensNextT < ensCtx.currentTime + ENS_LOOK) {
+    scheduleStep(ensStep % ENS_STEPS, ensNextT);
+    ensNextT += sd;
+    ensStep++; ensTotal++;
+  }
+}
+
+function initEnsemble() {
+  ensCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = ensCtx.createDynamicsCompressor();
+  comp.threshold.value=-10; comp.knee.value=8; comp.ratio.value=5;
+  comp.attack.value=0.004; comp.release.value=0.28;
+  comp.connect(ensCtx.destination);
+  masterBus = ensCtx.createGain();
+  masterBus.gain.value = 1.0;
+  masterBus.connect(comp);
+  // Pre-wire audio capture output (always connected, used only when recording)
+  audioDestNode = ensCtx.createMediaStreamDestination();
+  masterBus.connect(audioDestNode);
+
+  // Fixed colour→instrument map (v40: deterministic, harmonised palette)
+  // slots: indigo=drums  beni=bass  sakura=scratch  matcha=piano  kinshu=perc  asagi=bass_guitar
+  const FIXED_INST = ['drums','bass','scratch','piano','perc','voice_lo'];
+  PAL_SWATCHES.forEach((col, i) => { COLOR_INST[col] = FIXED_INST[i]; });
+
+  ensNextT   = ensCtx.currentTime + 0.15;
+  technoNextT = ensCtx.currentTime + 0.15;
+  ensStep = ensTotal = 0;
+  if (ensIntervalId) clearInterval(ensIntervalId);
+  ensIntervalId = setInterval(() => { ensScheduler(); technoScheduler(); }, 25);
+}
+
+function triggerEnsemble(color, isRainbow) {
+  if (!ensCtx) return;
+  if (isRainbow) { INST_POOL.forEach(k => instTime[k]=ENS_FADE); }
+  else { const inst=COLOR_INST[color]; if (inst) instTime[inst]=ENS_FADE; }
+}
+
+// Fires an immediate onset sound each time a new ribbon is created —
+// creates layering/overlapping as ribbons accumulate.
+function triggerRibbonOnset(instKey) {
+  if (!ensCtx || soundMuted || !instKey) return;
+  const t   = ensCtx.currentTime + 0.01;
+  const vol = Math.max(0.25, dynVol * 0.80);
+  switch (instKey) {
+    case 'drums':    playDrums  (ensCtx, 0,           t,            vol * 0.72); break;
+    case 'bass':     playBass   (ensCtx, midiHz(38),  t, 0.30,      vol * 0.65); break;
+    case 'scratch':  playScratch(ensCtx,               t,            vol * 0.70); break;
+    case 'piano':    playPiano  (ensCtx, midiHz(55),  t, 0.44,      vol * 0.72); break;
+    case 'perc':     playPerc   (ensCtx,               t,            vol * 0.62); break;
+    case 'voice_lo': playVoiceLo(ensCtx, midiHz(38),  t, 0.48,      vol * 0.72); break;
+    case '__rainbow__': playTechnoKick(ensCtx,         t,            vol * 0.78); break;
+  }
+}
+
+// Drive instTime from ribbon alphas — sound lifetime = ribbon lifetime
+function tickEnsemble(dt) {
+  // Reset then accumulate from all live/fading ribbons
+  INST_POOL.forEach(k => instTime[k] = 0);
+  ribbons.forEach(r => {
+    // Alpha: 1.0 while being drawn, then fades with the ribbon after lift
+    const liveAlpha = fingerRibbons.has(r._key) ? 1.0 : (r.alpha ?? 0);
+    if (liveAlpha <= 0) return;
+    if (r.instKey === '__rainbow__') {
+      INST_POOL.forEach(k => instTime[k] = Math.max(instTime[k], liveAlpha * ENS_FADE));
+    } else if (r.instKey) {
+      instTime[r.instKey] = Math.max(instTime[r.instKey], liveAlpha * ENS_FADE);
+    }
+  });
+  // motionSpd → dynVol: slow = pianissimo, fast = fortissimo
+  const target = lerp(0.04, 1.0, Math.min(1, motionSpd * 2.8));
+  dynVol = lerp(dynVol, target, 0.06);
+  // Mute: ramp masterBus gain smoothly so no clicks
+  if (masterBus) {
+    const wantGain = soundMuted ? 0 : 1.0;
+    masterBus.gain.value = lerp(masterBus.gain.value, wantGain, 0.15);
+  }
+  syncInstResets();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CAMERA + HAND DETECTION
+// ═══════════════════════════════════════════════════════════
+const camVid = document.getElementById('camVid');
+const camCvs = document.getElementById('camCvs');
+const cCtx   = camCvs.getContext('2d');
+const CW = 280, CH = 210;
+
+const HC = [
+  [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+  [0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],
+  [0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17],
+];
+const FINGER_TIPS = [8,12,16,20];
+const FINGER_PIPS = [6,10,14,18];
+
+const FC_OVAL  = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109,10];
+const FC_REYE  = [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246,33];
+const FC_LEYE  = [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398,362];
+const FC_RBROW = [46,53,52,65,55,70,63,105,66,107];
+const FC_LBROW = [276,283,282,295,285,300,293,334,296,336];
+const FC_NOSE  = [168,6,197,195,5,4,1,98,2,326,4];
+const FC_LIPS_OUT = [61,185,40,39,37,0,267,269,270,409,291,375,321,405,314,17,84,181,91,146,61];
+const FC_LIPS_IN  = [78,191,80,81,82,13,312,311,310,415,308,324,318,402,317,14,87,178,88,95,78];
+
+let handCt = 0;
+let latestHands = [], latestHandedness = [];
+let erasePos = null;
+
+// ═══════════════════════════════════════════════════════════
+//  FINGER BRUSH STATE
+// ═══════════════════════════════════════════════════════════
+const fingerBrushes = new Map();
+const MIN_W=18, MAX_W=78, POINT_W=6, FIST_W=140;
+const SMOOTH_ALPHA = { finger:0.26, point:0.42, fist:0.30 };
+
+function isPinch(lm)    { return Math.hypot(lm[4].x-lm[8].x, lm[4].y-lm[8].y) < 0.075; }
+function isFist(lm)     { return lm[8].y>lm[6].y && lm[12].y>lm[10].y && lm[16].y>lm[14].y && lm[20].y>lm[18].y; }
+function isPointing(lm) { return lm[8].y<lm[6].y && lm[12].y>lm[10].y && lm[16].y>lm[14].y && lm[20].y>lm[18].y; }
+
+
+function upsertBrush(key, rawPos, mode) {
+  if (!fingerBrushes.has(key)) {
+    fingerBrushes.set(key, {
+      rawPos:{...rawPos}, drawPos:{...rawPos}, prevDraw:null, lastMid:null, smoothW:null,
+      active:true, mode, layerIdx:LAYER_CYCLE[fingerSpawnCount % LAYER_CYCLE.length],
+    });
+    fingerSpawnCount++;
+  } else {
+    const b = fingerBrushes.get(key);
+    b.rawPos={...rawPos}; b.active=true; b.mode=mode;
+  }
+}
+
+function onHands(res) {
+  latestHands      = res.multiHandLandmarks || [];
+  latestHandedness = res.multiHandedness    || [];
+  handCt = latestHands.length;
+  document.getElementById('dHnd').classList.toggle('on', handCt > 0);
+
+  fingerBrushes.forEach(b => { b.active = false; });
+  erasePos = null;
+  if (handCt > 0) { mousePos = null; lastMousePos = null; }  // mouseBrushState removed
+
+  latestHands.forEach((lm, i) => {
+    const label    = latestHandedness[i]?.label ?? (lm[0].x < 0.5 ? 'Right' : 'Left');
+    const toScreen = pt => ({ x:(1-pt.x)*W, y:pt.y*H });
+
+    // sideways-palm tilt removed — 3D pad responds only to mouse/face (v50)
+    if (isPinch(lm))    { erasePos = { x:(1-(lm[4].x+lm[8].x)/2)*W, y:((lm[4].y+lm[8].y)/2)*H }; return; }
+    if (isPointing(lm)) { upsertBrush(`${label}_8`,    toScreen(lm[8]), 'point'); return; }
+    if (isFist(lm))     { upsertBrush(`${label}_fist`, toScreen(lm[9]), 'fist');  return; }
+    FINGER_TIPS.forEach((tip,fi) => {
+      if (lm[tip].y < lm[FINGER_PIPS[fi]].y)
+        upsertBrush(`${label}_${tip}`, toScreen(lm[tip]), 'finger');
+    });
+  });
+
+  fingerBrushes.forEach((b,key) => { if (!b.active) fingerBrushes.delete(key); });
+  if (handCt === 0) tSpd = lerp(tSpd, 0.35, 0.02);
+}
+
+function drawCameraOverlay() {
+  cCtx.clearRect(0, 0, CW, CH);
+  if (camVid.readyState >= 2) {
+    const { sx,sy,sw,sh } = getVideoCoverCrop(camVid.videoWidth||CW, camVid.videoHeight||CH, CW, CH);
+    cCtx.drawImage(camVid, sx, sy, sw, sh, 0, 0, CW, CH);
+  }
+  latestHands.forEach(lm => {
+    const col = isPinch(lm)    ? 'rgba(255,80,80,0.9)'
+              : isFist(lm)     ? 'rgba(255,200,60,0.9)'
+              : isPointing(lm) ? 'rgba(120,220,255,0.9)'
+              : 'rgba(190,110,255,0.85)';
+    cCtx.strokeStyle = col; cCtx.lineWidth = 1.5;
+    HC.forEach(([a,b]) => { cCtx.beginPath(); cCtx.moveTo(lm[a].x*CW,lm[a].y*CH); cCtx.lineTo(lm[b].x*CW,lm[b].y*CH); cCtx.stroke(); });
+    if (isPointing(lm)) {
+      cCtx.beginPath(); cCtx.arc(lm[8].x*CW,lm[8].y*CH,4,0,Math.PI*2);
+      cCtx.fillStyle='rgba(120,220,255,1)'; cCtx.fill();
+    } else if (isFist(lm)) {
+      cCtx.beginPath(); cCtx.arc(lm[9].x*CW,lm[9].y*CH,9,0,Math.PI*2);
+      cCtx.fillStyle='rgba(255,200,60,0.9)'; cCtx.fill();
+    } else if (!isPinch(lm)) {
+      FINGER_TIPS.forEach((t,fi) => {
+        if (lm[t].y < lm[FINGER_PIPS[fi]].y) {
+          cCtx.beginPath(); cCtx.arc(lm[t].x*CW,lm[t].y*CH,5,0,Math.PI*2);
+          cCtx.fillStyle='rgba(255,90,90,0.9)'; cCtx.fill();
+        }
+      });
+    }
+    cCtx.fillStyle='rgba(255,255,255,0.5)';
+    lm.forEach(pt => { cCtx.beginPath(); cCtx.arc(pt.x*CW,pt.y*CH,1.8,0,Math.PI*2); cCtx.fill(); });
+  });
+
+  if (faceEnabled && latestFaceLm) {
+    const f = latestFaceLm;
+    const fPath = (indices, col, lw) => {
+      if (!indices.length) return;
+      cCtx.strokeStyle=col; cCtx.lineWidth=lw; cCtx.beginPath();
+      cCtx.moveTo(f[indices[0]].x*CW, f[indices[0]].y*CH);
+      for (let k=1;k<indices.length;k++) cCtx.lineTo(f[indices[k]].x*CW, f[indices[k]].y*CH);
+      cCtx.stroke();
+    };
+    fPath(FC_OVAL,'rgba(255,175,50,0.55)',1.2); fPath(FC_REYE,'rgba(255,200,80,0.90)',1.4);
+    fPath(FC_LEYE,'rgba(255,200,80,0.90)',1.4); fPath(FC_RBROW,'rgba(255,175,50,0.70)',1.2);
+    fPath(FC_LBROW,'rgba(255,175,50,0.70)',1.2); fPath(FC_NOSE,'rgba(255,175,50,0.60)',1.0);
+    fPath(FC_LIPS_OUT,'rgba(255,175,50,0.72)',1.2); fPath(FC_LIPS_IN,'rgba(255,175,50,0.50)',1.0);
+    cCtx.fillStyle='rgba(255,210,100,0.45)';
+    f.forEach(pt => { cCtx.beginPath(); cCtx.arc(pt.x*CW,pt.y*CH,1.0,0,Math.PI*2); cCtx.fill(); });
+    [33,263,1,61,291,152,10,159,386].forEach(idx => {
+      cCtx.beginPath(); cCtx.arc(f[idx].x*CW,f[idx].y*CH,2.8,0,Math.PI*2);
+      cCtx.fillStyle='rgba(255,220,80,1)'; cCtx.fill();
+    });
+    const rollActive=Math.abs(faceTiltY)>0.10;
+    cCtx.strokeStyle=rollActive?'rgba(255,100,50,0.95)':'rgba(255,210,80,0.50)'; cCtx.lineWidth=rollActive?2.0:1.2;
+    cCtx.beginPath(); cCtx.moveTo(f[33].x*CW,f[33].y*CH); cCtx.lineTo(f[263].x*CW,f[263].y*CH); cCtx.stroke();
+    const pitchActive=Math.abs(faceTiltX)>0.10;
+    cCtx.strokeStyle=pitchActive?'rgba(255,100,50,0.95)':'rgba(255,210,80,0.50)'; cCtx.lineWidth=pitchActive?2.0:1.2;
+    cCtx.beginPath(); cCtx.moveTo(f[10].x*CW,f[10].y*CH); cCtx.lineTo(f[152].x*CW,f[152].y*CH); cCtx.stroke();
+  }
+}
+
+async function initTracking() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{ width:{ideal:640}, height:{ideal:480}, facingMode:'user' }, audio:false,
+    });
+    camVid.srcObject = stream;
+    await new Promise((res,rej) => { camVid.onloadedmetadata = res; setTimeout(rej, 5000); });
+    await camVid.play();
+    document.getElementById('dCam').classList.add('on');
+    document.getElementById('camWrap').classList.remove('hidden');
+  } catch(e) { console.warn('Camera unavailable:', e); return; }
+
+  if (typeof Hands !== 'undefined') {
+    const hm = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${f}` });
+    hm.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.6, minTrackingConfidence:0.5 });
+    hm.onResults(onHands);
+    let detecting = false;
+    function detectTick() {
+      if (!detecting && camVid.readyState >= 2) {
+        detecting = true;
+        hm.send({ image:camVid }).catch(()=>{}).finally(() => { detecting = false; });
+      }
+      setTimeout(detectTick, 33);
+    }
+    detectTick();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  RAINBOW
+// ═══════════════════════════════════════════════════════════
+let rainbowHue = 0, rainbowColor = '#FF0000';
+
+// ═══════════════════════════════════════════════════════════
+//  FACE POSE → TILT CONTROL
+// ═══════════════════════════════════════════════════════════
+let latestFaceLm = null;
+let faceTiltX = 0, faceTiltY = 0;
+
+function onFace(res) {
+  const faces = res.multiFaceLandmarks;
+  if (!faces || faces.length === 0) { latestFaceLm = null; return; }
+  latestFaceLm = faces[0];
+  const lm = latestFaceLm;
+  // Roll (head tilt left/right) — unchanged
+  const ex = lm[263].x - lm[33].x, ey = lm[263].y - lm[33].y;
+  faceTiltY = clamp(Math.atan2(ey, ex) / (Math.PI / 6), -1, 1);
+  // Pitch (nod up/down) — use nose-tip normalised within forehead→chin span.
+  // Neutral nose position sits ~48 % of the way from forehead(10) to chin(152).
+  // Nodding down raises apparent nose position → noseNorm increases → positive tiltX.
+  const faceH   = Math.max(0.001, lm[152].y - lm[10].y);
+  const noseNorm = (lm[1].y - lm[10].y) / faceH;   // 0=forehead, 1=chin
+  faceTiltX = clamp((noseNorm - 0.48) * 5.0, -1, 1);
+}
+
+let faceMeshStarted = false;
+function startFaceMesh() {
+  if (faceMeshStarted) return;
+  if (typeof FaceMesh === 'undefined') return;
+  faceMeshStarted = true;
+  const fm = new FaceMesh({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/${f}` });
+  fm.setOptions({ maxNumFaces:1, refineLandmarks:false, minDetectionConfidence:0.5, minTrackingConfidence:0.5 });
+  fm.onResults(onFace);
+  let faceDetecting = false;
+  function faceDetectTick() {
+    if (faceEnabled && !faceDetecting && camVid.readyState >= 2) {
+      faceDetecting = true;
+      fm.send({ image:camVid }).catch(()=>{}).finally(() => { faceDetecting = false; });
+    }
+    setTimeout(faceDetectTick, 50);
+  }
+  faceDetectTick();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  PAINT SYSTEM — RIBBON ENGINE
+// ═══════════════════════════════════════════════════════════
+const ERASE_R_BASE = 48;
+
+function projectPt(x, y, z, sinX, cosX, sinY, cosY) {
+  return {
+    sx: x*cosY + y*sinX*sinY + W/2*(1-cosY) + z*sinY,
+    sy: y*cosX               + H/2*(1-cosX) + z*sinX,
+  };
+}
+
+function updateRibbonPhysics(dt) {
+  const s = dt * 0.001;
+
+  // ── Beat-phase computation (drives per-instrument rhythm forces) ──────────
+  // Both ensembles now share conductorBPM so ribbon physics tracks live tempo
+  const ensBeatDur    = 60 / conductorBPM;
+  const technoBeatDur = 60 / conductorBPM;
+
+  // Fractional position within current beat (0 = downbeat onset)
+  const beat1Ph_E  = (t_global % ensBeatDur)           / ensBeatDur;
+  const beat1Ph_T  = (t_global % technoBeatDur)         / technoBeatDur;
+  const beat8Ph_E  = (t_global % (ensBeatDur * 0.5))   / (ensBeatDur * 0.5);   // 8th notes @90
+
+  // Sharp downbeat impulse: 1 at beat onset, quickly decays to 0
+  const downbeat_E  = Math.max(0, 1 - beat1Ph_E  * 20); // ~5 % of beat ≈ 33 ms
+  const downbeat_T  = Math.max(0, 1 - beat1Ph_T  * 26); // ~4 % of techno beat ≈ 19 ms
+  const offbeat_E   = Math.max(0, 1 - beat8Ph_E  * 20); // 8th-note impulse @90
+
+  // Oscillating (continuous) modulations — all keyed to live conductorBPM
+  const bps        = conductorBPM / 60;                                      // beats per second
+  const osc8th_T   = Math.sin(t_global * (2 * Math.PI * bps * 2));          // 8th  notes
+  const osc16th_T  = Math.sin(t_global * (2 * Math.PI * bps * 4));          // 16th notes
+  const oscBeat_E  = Math.sin(t_global * (2 * Math.PI * bps));              // whole beat
+
+  for (let i = ribbons.length - 1; i >= 0; i--) {
+    const r = ribbons[i];
+    const pts = r.pts;
+    const isActive = fingerRibbons.has(r._key);
+
+    // ── Alpha: live = 1.0, completed = 1.0 until near screen edge, then fades ──
+    if (isActive) {
+      r.alpha = 1.0;
+    } else {
+      // Compute centroid of all points
+      let cx = 0, cy = 0;
+      for (const p of pts) { cx += p.x; cy += p.y; }
+      cx /= pts.length; cy /= pts.length;
+      // Distance from nearest screen edge (positive = inside screen)
+      const dEdge = Math.min(cx, W - cx, cy, H - cy);
+      const EDGE_FADE = Math.min(W, H) * 0.22;
+      r.alpha = clamp(dEdge / EDGE_FADE, 0, 1);
+      r._dEdge = dEdge; // used for tunnel scale in drawOneRibbon
+      // Remove when centroid is well off screen
+      if (dEdge < -EDGE_FADE) { ribbons.splice(i, 1); continue; }
+    }
+
+    // ── Per-instrument beat forces ────────────────────────────────────────
+    const inst = r.instKey;
+    let bKickY = 0, bKickX = 0, bFlutter = RIBBON_FLUTTER;
+
+    switch (inst) {
+      case 'drums':
+        // Heavy 4/4 downbeat kick + extra flutter
+        bKickY   = downbeat_E  * 0.16;
+        bFlutter = RIBBON_FLUTTER * 1.55;
+        break;
+      case 'bass':
+        // Slow deep pulse, minimal side-sway
+        bKickY   = downbeat_E  * 0.09;
+        bKickX   = oscBeat_E   * 0.009;
+        bFlutter = RIBBON_FLUTTER * 0.75;
+        break;
+      case 'scratch':
+        // 16th-note kick, minimal lateral
+        bFlutter = RIBBON_FLUTTER + 0.012 * Math.abs(osc16th_T);
+        bKickX   = osc16th_T   * 0.011;
+        bKickY   = downbeat_E  * 0.07;
+        break;
+      case 'piano':
+        // Crisp at beat, light shimmer
+        bKickY   = downbeat_E  * 0.06;
+        bFlutter = RIBBON_FLUTTER + 0.005 * Math.abs(osc8th_T);
+        break;
+      case 'perc':
+        // Offbeat percussion — kicks on 8th-note pulse
+        bKickY   = offbeat_E   * 0.10;
+        bFlutter = RIBBON_FLUTTER * 1.25;
+        break;
+      case 'voice_lo':
+        // Reese bass — downbeat pulse, minimal sway
+        bKickY   = downbeat_E  * 0.08;
+        bKickX   = oscBeat_E   * 0.007;
+        bFlutter = RIBBON_FLUTTER * 0.85;
+        break;
+      case '__rainbow__':
+        // No Wave — strong downbeat kick, reduced lateral
+        bKickY   = downbeat_T  * 0.30;
+        bKickX   = osc8th_T    * 0.021;
+        bFlutter = RIBBON_FLUTTER + 0.011 * Math.abs(osc16th_T);
+        break;
+      default:
+        bFlutter = RIBBON_FLUTTER;
+    }
+
+    // ── Physics ──
+    const physStart = isActive ? Math.max(0, pts.length - 8) : 0;
+    for (let j = physStart; j < pts.length; j++) {
+      const pt = pts[j];
+      // Bell distribution: forces strongest at ribbon midpoint, lighter at tips
+      const jFrac = pts.length > 1 ? j / (pts.length - 1) : 0.5;
+      const bell  = 0.2 + 0.8 * Math.sin(jFrac * Math.PI);
+
+      pt.vx += (Math.random()-0.5) * bFlutter;
+      pt.vy += (Math.random()-0.5) * bFlutter * 0.3;
+      pt.vy += bKickY * bell;
+      pt.vx += bKickX * bell;
+      // Directional drift only applies after finger lifts
+      if (!isActive) {
+        pt.vx += (r.driftDx ?? 0) * RIBBON_DRIFT_FORCE;
+        pt.vy += (r.driftDy ?? 0) * RIBBON_DRIFT_FORCE;
+      }
+      pt.vx *= RIBBON_DAMP; pt.vy *= RIBBON_DAMP;
+      pt.x  += pt.vx; pt.y  += pt.vy;
+    }
+    for (let j = 1; j < pts.length-1; j++) {
+      const midX = (pts[j-1].x + pts[j+1].x) * 0.5;
+      const midY = (pts[j-1].y + pts[j+1].y) * 0.5;
+      pts[j].vx += (midX - pts[j].x) * RIBBON_SPRING;
+      pts[j].vy += (midY - pts[j].y) * RIBBON_SPRING;
+    }
+  }
+}
+
+function drawOneRibbon(r, sinX, cosX, sinY, cosY, absTot) {
+  const pts = r.pts;
+  if (pts.length < 2) return;
+
+  // ── Beat-driven visual pulsation ──────────────────────────────────────
+  const proj = pts.map(p => projectPt(p.x, p.y, p.z, sinX, cosX, sinY, cosY));
+
+  // ── Tunnel effect ──────────────────────────────────────────────────────
+  // Inactive (drifting) ribbons grow and fly outward, as if rushing toward
+  // the viewer through a tunnel of colored ribbons.
+  const isActiveDraw = fingerRibbons.has(r._key);
+  let tunnelScale = 1.0, brightBoost = 0;
+  if (!isActiveDraw && r._dEdge !== undefined) {
+    const tunnelRange = Math.min(W, H) * 0.88; // start scaling from far inside screen
+    const edgeFrac = clamp(1.0 - r._dEdge / tunnelRange, 0, 1);
+    const powered = edgeFrac * edgeFrac;          // quadratic: subtle at center, explosive near edge
+    tunnelScale = 1.0 + powered * 3.5;           // up to 4.5× at edge
+    brightBoost = powered * 50;                  // ribbon brightens as it rushes toward viewer
+  }
+
+  // Radial outward push: each projected point is displaced away from screen
+  // centre proportional to tunnel scale, so the ribbon appears to fly outward.
+  const pushAmt = (tunnelScale - 1.0) * 18;
+  const projT = proj.map(p => {
+    if (pushAmt < 0.5) return p;
+    const rdx = p.sx - W * 0.5, rdy = p.sy - H * 0.5;
+    const rlen = Math.sqrt(rdx*rdx + rdy*rdy) || 1;
+    return { sx: p.sx + rdx/rlen * pushAmt, sy: p.sy + rdy/rlen * pushAmt };
+  });
+
+  const left = [], right = [];
+  const baseHW = r.width * 0.5 * tunnelScale;
+  for (let i = 0; i < projT.length; i++) {
+    const p0 = projT[Math.max(0, i-1)], p1 = projT[Math.min(projT.length-1, i+1)];
+    let tdx = p1.sx-p0.sx, tdy = p1.sy-p0.sy;
+    const tlen = Math.sqrt(tdx*tdx+tdy*tdy)||1; tdx/=tlen; tdy/=tlen;
+    const nx=-tdy, ny=tdx;
+    const taper=Math.sin(Math.PI*(i/(projT.length-1)));
+    const hw=baseHW*Math.max(0.04,taper);
+    left.push({x:projT[i].sx+nx*hw,y:projT[i].sy+ny*hw});
+    right.push({x:projT[i].sx-nx*hw,y:projT[i].sy-ny*hw});
+  }
+  const [cr,cg,cb]=hexParts(r.color||'#888888');
+  const alpha=lerp(1.0,LAYER_FADE[r.layerIdx??2],absTot) * (r.alpha ?? 1.0);
+  const bb = Math.round(brightBoost);
+  mCtx.beginPath();
+  mCtx.moveTo(left[0].x+2,left[0].y+4);
+  for(let i=1;i<left.length;i++) mCtx.lineTo(left[i].x+2,left[i].y+4);
+  for(let i=right.length-1;i>=0;i--) mCtx.lineTo(right[i].x+2,right[i].y+4);
+  mCtx.closePath(); mCtx.fillStyle=`rgba(0,0,0,${0.15*alpha})`; mCtx.fill();
+  const smoothEdge=(pts,start)=>{
+    if(start) mCtx.moveTo(pts[0].x,pts[0].y); else mCtx.lineTo(pts[0].x,pts[0].y);
+    for(let i=1;i<pts.length-1;i++) mCtx.quadraticCurveTo(pts[i].x,pts[i].y,(pts[i].x+pts[i+1].x)*0.5,(pts[i].y+pts[i+1].y)*0.5);
+    mCtx.lineTo(pts[pts.length-1].x,pts[pts.length-1].y);
+  };
+  const mi=Math.floor(projT.length/2), lp=left[mi], rp=right[mi];
+  mCtx.beginPath(); smoothEdge(left,true);
+  smoothEdge(right.slice().reverse(),false); mCtx.closePath();
+  if(lp&&rp){
+    const g=mCtx.createLinearGradient(lp.x,lp.y,rp.x,rp.y);
+    g.addColorStop(0,`rgba(${Math.min(255,cr+110+bb)},${Math.min(255,cg+110+bb)},${Math.min(255,cb+110+bb)},${alpha*0.88})`);
+    g.addColorStop(0.18,`rgba(${Math.min(255,cr+bb)},${Math.min(255,cg+bb)},${Math.min(255,cb+bb)},${alpha})`);
+    g.addColorStop(0.76,`rgba(${Math.max(0,cr-38+bb)},${Math.max(0,cg-38+bb)},${Math.max(0,cb-38+bb)},${alpha})`);
+    g.addColorStop(1,`rgba(${Math.max(0,cr-70+bb)},${Math.max(0,cg-70+bb)},${Math.max(0,cb-70+bb)},${alpha*0.55})`);
+    mCtx.fillStyle=g;
+  } else { mCtx.fillStyle=`rgba(${Math.min(255,cr+bb)},${Math.min(255,cg+bb)},${Math.min(255,cb+bb)},${alpha})`; }
+  mCtx.fill();
+}
+
+function drawAllRibbons() {
+  const absX=Math.abs(tiltX),absY=Math.abs(tiltY),absTot=Math.max(absX,absY);
+  const thetaX=absX*MAX_TILT,thetaY=absY*MAX_TILT;
+  const sinX=absTot>0.01?Math.sin(thetaX)*Math.sign(tiltX||1):0;
+  const cosX=absTot>0.01?Math.cos(thetaX):1;
+  const sinY=absTot>0.01?Math.sin(thetaY)*Math.sign(tiltY||1):0;
+  const cosY=absTot>0.01?Math.cos(thetaY):1;
+  const sorted=ribbons.slice().sort((a,b)=>{
+    const az=a.pts.reduce((s,p)=>s+p.z,0)/Math.max(1,a.pts.length);
+    const bz=b.pts.reduce((s,p)=>s+p.z,0)/Math.max(1,b.pts.length);
+    return az-bz;
+  });
+  sorted.forEach(r=>drawOneRibbon(r,sinX,cosX,sinY,cosY,absTot));
+}
+
+function drawErase(x, y, r) {
+  for (let i=ribbons.length-1;i>=0;i--) {
+    if (ribbons[i].pts.some(p=>Math.hypot(p.x-x,p.y-y)<r)) {
+      const removed=ribbons.splice(i,1)[0];
+      fingerRibbons.forEach((fr,key)=>{ if(fr===removed) fingerRibbons.delete(key); });
+    }
+  }
+}
+
+let mousePos = null, lastMousePos = null;
+
+// Per-hand color/effect helpers
+function getBrushColor(key) {
+  const isRight = key.startsWith('Right');
+  const eff = isRight ? rightEffect : leftEffect;
+  const col = isRight ? rightColor  : leftColor;
+  return eff === 'rainbow' ? rainbowColor : col;
+}
+function getBrushInstKey(key) {
+  const isRight = key.startsWith('Right');
+  const eff = isRight ? rightEffect : leftEffect;
+  const col = isRight ? rightColor  : leftColor;
+  return eff === 'rainbow' ? '__rainbow__' : (COLOR_INST[col] || null);
+}
+
+function processPaint(dtMs) {
+  // paintColor is determined per-brush by hand
+  const now = Date.now();
+
+  fingerBrushes.forEach((brush, key) => {
+    const alpha = SMOOTH_ALPHA[brush.mode] ?? 0.26;
+    brush.drawPos.x += alpha*(brush.rawPos.x - brush.drawPos.x);
+    brush.drawPos.y += alpha*(brush.rawPos.y - brush.drawPos.y);
+    const vel   = brush.prevDraw ? Math.hypot(brush.drawPos.x-brush.prevDraw.x,brush.drawPos.y-brush.prevDraw.y)/Math.max(dtMs,1) : 0.2;
+    const baseW = brush.mode==='fist' ? 82 : brush.mode==='point' ? 9 : 44;
+    const w     = baseW * lerp(1.0, 0.55, clamp(vel, 0, 1));
+    const z     = (brush.layerIdx - 2) * LAYER_SEP;
+    // Update tSpd from velocity for dynamics
+    tSpd = lerp(tSpd, clamp(vel * 35, 0.1, 1.0), 0.12);
+
+    if (!fingerRibbons.has(key)) {
+      const paintColor = getBrushColor(key);
+      const instKey = getBrushInstKey(key);
+      // Continuous ribbons: re-attach to an existing on-screen ribbon for the same
+      // instrument so each instrument stays one ribbon while it's visible.
+      let existing = null;
+      for (let ri = ribbons.length - 1; ri >= 0; ri--) {
+        const rc = ribbons[ri];
+        const colorMatch = instKey === '__rainbow__' ? true : (rc.color === paintColor);
+        if (rc.instKey === instKey && colorMatch && (rc.alpha ?? 1) > 0.3) {
+          existing = rc; break;
+        }
+      }
+      if (existing) {
+        existing._key = key; // re-register under current finger key
+        fingerRibbons.set(key, existing);
+        existing._dEdge = Math.min(W, H); // reset tunnel scale — ribbon is now active again
+        // Smooth bridge: fill the gap from ribbon's last point to current finger with
+        // ease-in-out interpolated points so the ribbon looks continuous, not broken.
+        const last = existing.pts[existing.pts.length - 1];
+        const bx = brush.drawPos.x, by = brush.drawPos.y;
+        const gap = Math.hypot(bx - last.x, by - last.y);
+        if (gap > 8) {
+          const steps = Math.min(Math.ceil(gap / 10), 40);
+          for (let s = 1; s <= steps; s++) {
+            const t = s / (steps + 1);
+            // Cubic ease-in-out
+            const tc = t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+            existing.pts.push({ x: last.x + (bx - last.x)*tc, y: last.y + (by - last.y)*tc, z, vx:0, vy:0 });
+            if (existing.pts.length > MAX_PTS) existing.pts.shift();
+          }
+        }
+      } else {
+        const dDir = DRIFT_DIRS[_driftIdx++ % 4];
+        const r={pts:[{x:brush.drawPos.x,y:brush.drawPos.y,z,vx:0,vy:0}],color:paintColor,width:w,layerIdx:brush.layerIdx,_key:key,alpha:1.0,instKey,driftDx:dDir.dx,driftDy:dDir.dy};
+        fingerRibbons.set(key,r);
+        if(ribbons.length>=MAX_RIBBONS) ribbons.splice(0,1);
+        ribbons.push(r);
+      }
+    } else {
+      const r=fingerRibbons.get(key), last=r.pts[r.pts.length-1];
+      if(Math.hypot(brush.drawPos.x-last.x,brush.drawPos.y-last.y)>=1.5){
+        r.pts.push({x:brush.drawPos.x,y:brush.drawPos.y,z,vx:0,vy:0});
+        r.color=getBrushColor(key); r.width=lerp(r.width,w,0.18);
+        if(r.pts.length>MAX_PTS) r.pts.shift();
+      }
+      r._lastSeen=now;
+    }
+    brush.prevDraw={...brush.drawPos};
+  });
+
+  fingerRibbons.forEach((r,key)=>{
+    if(!fingerBrushes.has(key)){
+      if(!r._lastSeen) r._lastSeen=now;
+      if(now-r._lastSeen>RIBBON_GRACE) fingerRibbons.delete(key);
+    }
+  });
+
+  // Mouse does not paint — fingers only
+
+  if (erasePos) drawErase(erasePos.x, erasePos.y, ERASE_R_BASE+audioSmooth*18);
+
+  // Sound is now driven by ribbon.alpha in tickEnsemble — no manual trigger needed
+}
+
+function savePainting() {
+  const a=document.createElement('a');
+  a.download='conductor-v36a-painting.png';
+  a.href=main.toDataURL('image/png'); a.click();
+}
+
+function clearAll() { ribbons.length=0; fingerRibbons.clear(); }
+
+// ═══════════════════════════════════════════════════════════
+//  BACKGROUND
+// ═══════════════════════════════════════════════════════════
+function drawBackground() {
+  mCtx.fillStyle='#000000'; mCtx.fillRect(0,0,W,H);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  PALETTE UI  (slides in from left edge on hover)
+// ═══════════════════════════════════════════════════════════
+function palGeometry() {
+  const n=PAL_SWATCHES.length, ne=EFFECTS.length;
+  const colorH=n*SW_H+(n-1)*SW_GAP, effH=ne*SW_H+(ne-1)*SW_GAP;
+  const totalH=colorH+28+effH, sy=(H-totalH)/2;
+  return { sx:10, sy, effStartY:sy+colorH+28, colorH, effH, totalH, n, ne };
+}
+
+function rightPalGeometry() {
+  const g = palGeometry();
+  return { ...g, sx: W - 10 - SW_W };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.arcTo(x+w,y,x+w,y+r,r);
+  ctx.lineTo(x+w,y+h-r); ctx.arcTo(x+w,y+h,x+w-r,y+h,r); ctx.lineTo(x+r,y+h);
+  ctx.arcTo(x,y+h,x,y+h-r,r); ctx.lineTo(x,y+r); ctx.arcTo(x,y,x+r,y,r); ctx.closePath();
+}
+
+function drawPaletteUI() {
+  // ── LEFT palette hover tab ──
+  const tabAlpha = clamp(1 - (palSlideX - PAL_HIDDEN) / (-PAL_HIDDEN) * 2, 0, 0.55);
+  if (tabAlpha > 0.01) {
+    mCtx.fillStyle = `rgba(255,255,255,${tabAlpha * 0.18})`;
+    mCtx.fillRect(0, 0, 3, H);
+    const dotColors = ['#39FF14','#FFE600','#FF003C','#00FFFF','#C400FF'];
+    dotColors.forEach((c, i) => {
+      mCtx.fillStyle = c; mCtx.globalAlpha = tabAlpha * 0.65;
+      mCtx.beginPath(); mCtx.arc(5, H/2 - 36 + i*18, 3, 0, Math.PI*2); mCtx.fill();
+    });
+    mCtx.globalAlpha = 1;
+  }
+
+  // ── RIGHT palette hover tab ──
+  const rTabAlpha = clamp(1 - (PAL_HIDDEN_R - rightPalSlide) / PAL_HIDDEN_R * 2, 0, 0.55);
+  if (rTabAlpha > 0.01) {
+    mCtx.fillStyle = `rgba(255,255,255,${rTabAlpha * 0.18})`;
+    mCtx.fillRect(W - 3, 0, 3, H);
+    const dotColors = ['#39FF14','#FFE600','#FF003C','#00FFFF','#C400FF'];
+    dotColors.forEach((c, i) => {
+      mCtx.fillStyle = c; mCtx.globalAlpha = rTabAlpha * 0.65;
+      mCtx.beginPath(); mCtx.arc(W - 5, H/2 - 36 + i*18, 3, 0, Math.PI*2); mCtx.fill();
+    });
+    mCtx.globalAlpha = 1;
+  }
+
+  // ── Draw one palette (shared helper) ──
+  function drawPalette(slideOffset, selColor, selEffect, isRight) {
+    const g = isRight ? rightPalGeometry() : palGeometry();
+    if (!isRight && slideOffset <= PAL_HIDDEN + 1) return;
+    if (isRight  && slideOffset >= PAL_HIDDEN_R - 1) return;
+
+    mCtx.save();
+    mCtx.translate(slideOffset, 0);
+
+    mCtx.fillStyle='rgba(12,12,20,0.92)';
+    roundRect(mCtx, g.sx-6, g.sy-18, SW_W+14, g.totalH+36, 14); mCtx.fill();
+
+    mCtx.font='9px SF Mono,"Courier New",monospace'; mCtx.fillStyle='rgba(255,255,255,0.42)';
+    mCtx.fillText(isRight ? 'RIGHT' : 'LEFT', g.sx+2, g.sy-6);
+
+    PAL_SWATCHES.forEach((col, i) => {
+      const y=g.sy+i*(SW_H+SW_GAP), isSel=col===selColor && !selEffect;
+      if(isSel){ const [cr,cg,cb]=hexParts(col); mCtx.shadowColor=`rgba(${cr},${cg},${cb},0.70)`; mCtx.shadowBlur=12; }
+      mCtx.fillStyle=col; roundRect(mCtx,g.sx,y,SW_W,SW_H,7); mCtx.fill();
+      mCtx.shadowBlur=0; mCtx.shadowColor='transparent';
+      if(isSel){
+        mCtx.strokeStyle='rgba(255,255,255,0.88)'; mCtx.lineWidth=2.5;
+        roundRect(mCtx,g.sx-2,y-2,SW_W+4,SW_H+4,9); mCtx.stroke();
+        const arrowX = isRight ? g.sx - 8 : g.sx+SW_W+8;
+        const tipX   = isRight ? g.sx - 3 : g.sx+SW_W+3;
+        mCtx.fillStyle='rgba(255,255,255,0.80)';
+        mCtx.beginPath();
+        if (isRight) {
+          mCtx.moveTo(arrowX,y+SW_H/2); mCtx.lineTo(tipX,y+SW_H/2-5); mCtx.lineTo(tipX,y+SW_H/2+5);
+        } else {
+          mCtx.moveTo(arrowX,y+SW_H/2); mCtx.lineTo(tipX,y+SW_H/2-5); mCtx.lineTo(tipX,y+SW_H/2+5);
+        }
+        mCtx.closePath(); mCtx.fill();
+      }
+      const instKey=COLOR_INST[col];
+      if(instKey){
+        const active=instTime[instKey]>0;
+        mCtx.font='bold 7px SF Mono,monospace';
+        mCtx.fillStyle=INST_CLR[instKey];
+        mCtx.globalAlpha=active?1.0:0.42;
+        mCtx.fillText(INST_LABEL[instKey], g.sx+SW_W-15, y+11);
+        mCtx.globalAlpha=1;
+      }
+    });
+
+    // Activity strip
+    const stripY = g.sy + g.colorH + 10;
+    INST_POOL.forEach((name, i) => {
+      const frac=Math.min(1, instTime[name]/ENS_FADE);
+      mCtx.fillStyle=INST_CLR[name]; mCtx.globalAlpha=0.15+0.85*frac;
+      mCtx.beginPath(); mCtx.arc(g.sx+4+i*6, stripY+4, 2.8, 0, Math.PI*2); mCtx.fill();
+      mCtx.globalAlpha=1;
+    });
+
+    // Dynamics bar
+    const barW=(SW_W-4)*dynVol;
+    mCtx.fillStyle='rgba(255,255,255,0.08)'; mCtx.fillRect(g.sx, stripY+10, SW_W, 3);
+    const grd=mCtx.createLinearGradient(g.sx, 0, g.sx+SW_W, 0);
+    grd.addColorStop(0,'rgba(60,200,100,0.8)'); grd.addColorStop(0.6,'rgba(255,200,40,0.8)'); grd.addColorStop(1,'rgba(255,60,60,0.9)');
+    mCtx.fillStyle=grd; mCtx.fillRect(g.sx, stripY+10, barW, 3);
+    mCtx.font='7px SF Mono,monospace'; mCtx.fillStyle='rgba(255,255,255,0.22)';
+    mCtx.fillText('pp ─────── ff', g.sx, stripY+22);
+
+    // Effects
+    mCtx.font='9px SF Mono,monospace'; mCtx.fillStyle='rgba(255,255,255,0.42)';
+    mCtx.fillText('BRUSH FX', g.sx+2, g.effStartY-6);
+    EFFECTS.forEach((eff, i) => {
+      const y=g.effStartY+i*(SW_H+SW_GAP), isAct=eff.id===selEffect;
+      if(eff.id==='rainbow'){
+        mCtx.globalAlpha=isAct?1:0.32;
+        const grad=mCtx.createLinearGradient(g.sx,y,g.sx+SW_W,y);
+        ['#FF0000','#FFAA00','#00EE44','#00AAFF','#BB00FF'].forEach((c,ci,arr)=>grad.addColorStop(ci/(arr.length-1),c));
+        mCtx.fillStyle=grad; roundRect(mCtx,g.sx,y,SW_W,SW_H,7); mCtx.fill();
+        mCtx.globalAlpha=1;
+      } else {
+        mCtx.fillStyle=isAct?eff.activeColor:eff.dimColor;
+        roundRect(mCtx,g.sx,y,SW_W,SW_H,7); mCtx.fill();
+      }
+      if(isAct){
+        mCtx.shadowColor=eff.glowColor; mCtx.shadowBlur=14;
+        mCtx.strokeStyle='rgba(255,255,255,0.88)'; mCtx.lineWidth=2.5;
+        roundRect(mCtx,g.sx-2,y-2,SW_W+4,SW_H+4,9); mCtx.stroke();
+        mCtx.shadowBlur=0; mCtx.shadowColor='transparent';
+      }
+      mCtx.font='bold 9px SF Mono,monospace';
+      mCtx.fillStyle=isAct?'rgba(255,255,255,0.96)':'rgba(255,255,255,0.55)';
+      if (eff.id !== 'rainbow') mCtx.fillText(eff.label, g.sx+5, y+SW_H/2+4);
+    });
+    mCtx.font='8px SF Mono,monospace'; mCtx.fillStyle='rgba(255,255,255,0.32)';
+    mCtx.fillText('CLICK', g.sx+10, g.effStartY+g.effH+14);
+
+    mCtx.restore();
+  }
+
+  drawPalette(palSlideX,    rightColor,  rightEffect,  false);
+  drawPalette(rightPalSlide, leftColor, leftEffect, true);
+}
+
+function handlePaletteClick(cx, cy) {
+  // Left palette
+  const ax = cx - palSlideX;
+  const g = palGeometry();
+  if (ax >= g.sx && ax <= g.sx+SW_W) {
+    if (cy >= g.sy && cy < g.sy+g.colorH) {
+      const idx=Math.floor((cy-g.sy)/(SW_H+SW_GAP));
+      if(idx>=0 && idx<g.n){ rightColor=PAL_SWATCHES[idx]; rightEffect=null; updateColorChip(); return true; }
+    }
+    if (cy >= g.effStartY && cy < g.effStartY+g.effH) {
+      const idx=Math.floor((cy-g.effStartY)/(SW_H+SW_GAP));
+      if(idx>=0 && idx<g.ne){ const eff=EFFECTS[idx]; rightEffect=(rightEffect===eff.id)?null:eff.id; updateColorChip(); return true; }
+    }
+  }
+  // Right palette
+  const bx = cx - rightPalSlide;
+  const rg = rightPalGeometry();
+  if (bx >= rg.sx && bx <= rg.sx+SW_W) {
+    if (cy >= rg.sy && cy < rg.sy+rg.colorH) {
+      const idx=Math.floor((cy-rg.sy)/(SW_H+SW_GAP));
+      if(idx>=0 && idx<rg.n){ leftColor=PAL_SWATCHES[idx]; leftEffect=null; updateColorChip(); return true; }
+    }
+    if (cy >= rg.effStartY && cy < rg.effStartY+rg.effH) {
+      const idx=Math.floor((cy-rg.effStartY)/(SW_H+SW_GAP));
+      if(idx>=0 && idx<rg.ne){ const eff=EFFECTS[idx]; leftEffect=(leftEffect===eff.id)?null:eff.id; updateColorChip(); return true; }
+    }
+  }
+  return false;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  2D TILT PAD
+// ═══════════════════════════════════════════════════════════
+const tilt2DPad   = document.getElementById('tilt2DPad');
+const tilt2DThumb = document.getElementById('tilt2DThumb');
+const PAD_W=150, PAD_H=96;
+let isDraggingTilt = false;
+
+function setTiltFromPos(clientX, clientY) {
+  const rect=tilt2DPad.getBoundingClientRect();
+  const x=clamp(clientX-rect.left,0,PAD_W), y=clamp(clientY-rect.top,0,PAD_H);
+  tiltY=(x/PAD_W)*2-1; tiltX=(y/PAD_H)*2-1;
+  tilt2DThumb.style.left=`${(x/PAD_W)*100}%`; tilt2DThumb.style.top=`${(y/PAD_H)*100}%`;
+}
+function resetTilt() { tiltX=0; tiltY=0; tilt2DThumb.style.left='50%'; tilt2DThumb.style.top='50%'; }
+
+tilt2DPad.addEventListener('mousedown', e=>{ isDraggingTilt=true; tilt2DPad.classList.add('dragging'); setTiltFromPos(e.clientX,e.clientY); e.stopPropagation(); });
+tilt2DPad.addEventListener('dblclick', ()=>resetTilt());
+// touch listeners removed — tilt pad reacts to mouse clicks and face tracking only
+document.addEventListener('mousemove', e=>{ if(isDraggingTilt) setTiltFromPos(e.clientX,e.clientY); });
+document.addEventListener('mouseup',  ()=>{ isDraggingTilt=false; tilt2DPad.classList.remove('dragging'); });
+
+// ═══════════════════════════════════════════════════════════
+//  CURSORS
+// ═══════════════════════════════════════════════════════════
+function drawCursors() {
+  fingerBrushes.forEach((brush, key)=>{
+    const curColor = getBrushColor(key);
+    const [r,g,b]=hexParts(curColor);
+    const p=brush.drawPos;
+    if(brush.mode==='fist'){
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,FIST_W*0.5,0,Math.PI*2);
+      mCtx.strokeStyle=`rgba(${r},${g},${b},0.28)`; mCtx.lineWidth=3; mCtx.stroke();
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,7,0,Math.PI*2);
+      mCtx.fillStyle=`rgba(${r},${g},${b},0.85)`; mCtx.fill();
+    } else if(brush.mode==='point'){
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,5,0,Math.PI*2);
+      mCtx.strokeStyle=`rgba(${r},${g},${b},0.90)`; mCtx.lineWidth=1.5; mCtx.stroke();
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,1.5,0,Math.PI*2);
+      mCtx.fillStyle=`rgba(${r},${g},${b},1)`; mCtx.fill();
+    } else {
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,9,0,Math.PI*2);
+      mCtx.strokeStyle=`rgba(${r},${g},${b},0.75)`; mCtx.lineWidth=2; mCtx.stroke();
+      mCtx.beginPath(); mCtx.arc(p.x,p.y,3,0,Math.PI*2);
+      mCtx.fillStyle=`rgba(${r},${g},${b},1)`; mCtx.fill();
+    }
+  });
+  // No mouse cursor — fingers only
+  if(erasePos){
+    const er=ERASE_R_BASE+audioSmooth*18;
+    mCtx.beginPath(); mCtx.arc(erasePos.x,erasePos.y,er,0,Math.PI*2);
+    mCtx.strokeStyle='rgba(255,80,80,0.5)'; mCtx.lineWidth=2;
+    mCtx.setLineDash([4,5]); mCtx.stroke(); mCtx.setLineDash([]);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  STATE + INPUT
+// ═══════════════════════════════════════════════════════════
+let t_global=0, lastTS=0, motionSpd=0.35, tSpd=0.35, mouseBtn=0;
+
+function setColor(col){ leftColor=col; leftEffect=null; updateColorChip(); }
+function updateColorChip(){
+  const chip=document.getElementById('colorChip');
+  const lc = leftEffect==='rainbow'  ? `hsl(${rainbowHue.toFixed(0)},100%,52%)` : leftColor;
+  const rc = rightEffect==='rainbow' ? `hsl(${rainbowHue.toFixed(0)},100%,52%)` : rightColor;
+  chip.style.background = `linear-gradient(to right, ${lc} 50%, ${rc} 50%)`;
+}
+
+document.addEventListener('mousemove', e=>{
+  rawMouseX = e.clientX;
+  if(isDraggingTilt||handCt>0) return;
+  if(mouseBtn===1) mousePos={x:e.clientX,y:e.clientY};
+  if(mouseBtn===2) erasePos={x:e.clientX,y:e.clientY};
+});
+document.addEventListener('mousedown', e=>{
+  if(isDraggingTilt) return;
+  if(e.button===0){
+    if(!handlePaletteClick(e.clientX,e.clientY)){
+      mouseBtn=1;
+      if(handCt===0){ mousePos={x:e.clientX,y:e.clientY}; lastMousePos=null; }
+    }
+  }
+  if(e.button===2){ mouseBtn=2; if(handCt===0) erasePos={x:e.clientX,y:e.clientY}; }
+});
+document.addEventListener('mouseup',()=>{
+  mouseBtn=0;
+  if(handCt===0){ mousePos=null; lastMousePos=null; erasePos=null; }
+});
+document.addEventListener('contextmenu',e=>e.preventDefault());
+
+document.addEventListener('keydown',e=>{
+  switch(e.key){
+    case 'c': case 'C': clearAll(); break;
+    case 's': case 'S': savePainting(); break;
+    case '0': resetTilt(); break;
+    case '1':case '2':case '3':case '4':case '5':
+    case '6':case '7':case '8':case '9':{ const ki=parseInt(e.key)-1; if(ki<PAL_SWATCHES.length) setColor(PAL_SWATCHES[ki]); break; }
+  }
+});
+
+document.getElementById('faceRow').addEventListener('click',()=>{
+  faceEnabled=!faceEnabled;
+  const dot=document.getElementById('dFac');
+  if(faceEnabled){ dot.classList.add('face-on'); startFaceMesh(); }
+  else { dot.classList.remove('face-on'); latestFaceLm=null; }
+});
+
+// ═══════════════════════════════════════════════════════════
+//  BPM DRAG CONTROLLER
+// ═══════════════════════════════════════════════════════════
+let _bpmDragging = false, _bpmDragStartY = 0, _bpmDragStartBPM = BPM_DEFAULT;
+
+function updateBpmDisplay() {
+  const val = document.getElementById('bpmValue');
+  if (val) val.textContent = Math.round(conductorBPM);
+  const handle = document.getElementById('bpmHandle');
+  const track  = document.getElementById('bpmTrack');
+  if (handle && track) {
+    // frac: 0 = min (handle at bottom), 1 = max (handle at top)
+    const frac = (conductorBPM - BPM_MIN) / (BPM_MAX - BPM_MIN);
+    handle.style.top = `${(1 - frac) * 100}%`;
+  }
+}
+
+(function initBpmCtrl() {
+  const ctrl = document.getElementById('bpmCtrl');
+  if (!ctrl) return;
+
+  function startDrag(clientY) {
+    _bpmDragging = true;
+    _bpmDragStartY   = clientY;
+    _bpmDragStartBPM = conductorBPM;
+    ctrl.classList.add('dragging');
+  }
+  function moveDrag(clientY) {
+    if (!_bpmDragging) return;
+    const dy = _bpmDragStartY - clientY;  // positive = dragged up = higher BPM
+    conductorBPM = clamp(_bpmDragStartBPM + dy * 0.55, BPM_MIN, BPM_MAX);
+    updateBpmDisplay();
+  }
+  function endDrag() {
+    _bpmDragging = false;
+    ctrl.classList.remove('dragging');
+  }
+
+  ctrl.addEventListener('mousedown',  e => { startDrag(e.clientY); e.preventDefault(); });
+  ctrl.addEventListener('touchstart', e => { startDrag(e.touches[0].clientY); e.preventDefault(); }, { passive: false });
+  document.addEventListener('mousemove',  e => moveDrag(e.clientY));
+  document.addEventListener('touchmove',  e => { if (_bpmDragging) { moveDrag(e.touches[0].clientY); e.preventDefault(); } }, { passive: false });
+  document.addEventListener('mouseup',  endDrag);
+  document.addEventListener('touchend', endDrag);
+})();
+
+// ═══════════════════════════════════════════════════════════
+//  PER-INSTRUMENT RESET
+// ═══════════════════════════════════════════════════════════
+function resetByInstKey(instKey) {
+  // Remove every ribbon that belongs to this instrument
+  for (let i = ribbons.length - 1; i >= 0; i--) {
+    if (ribbons[i].instKey === instKey) {
+      const r = ribbons[i];
+      fingerRibbons.forEach((fr, k) => { if (fr === r) fingerRibbons.delete(k); });
+      ribbons.splice(i, 1);
+    }
+  }
+  // Prune finger instrument state for lifted keys
+  Object.keys(fingerInstState).forEach(k => {
+    if (!fingerRibbons.has(k)) delete fingerInstState[k];
+  });
+  // instTime will auto-zero next tickEnsemble since ribbons are gone
+}
+
+let _irLastState = '';
+function syncInstResets() {
+  // Build a state fingerprint of currently active instKeys
+  const active = [];
+  PAL_SWATCHES.forEach(col => {
+    const inst = COLOR_INST[col];
+    if (inst && instTime[inst] > 0.05) active.push(col + ':' + inst);
+  });
+  const rainbowOn = ribbons.some(r => r.instKey === '__rainbow__' && (r.alpha ?? 0) > 0.01);
+  if (rainbowOn) active.push('__rainbow__');
+  const state = active.join('|');
+  if (state === _irLastState) return; // no change — skip DOM work
+  _irLastState = state;
+
+  const container = document.getElementById('instResets');
+  if (!container) return;
+  container.innerHTML = '';
+
+  PAL_SWATCHES.forEach(col => {
+    const inst = COLOR_INST[col];
+    if (!inst || instTime[inst] <= 0.05) return;
+    const btn = document.createElement('button');
+    btn.className = 'irBtn';
+    btn.innerHTML =
+      `<span class="irDot" style="background:${col}"></span>` +
+      `${INST_LABEL[inst]}<span class="irX">✕</span>`;
+    btn.onclick = () => resetByInstKey(inst);
+    container.appendChild(btn);
+  });
+
+  if (rainbowOn) {
+    const btn = document.createElement('button');
+    btn.className = 'irBtn';
+    btn.innerHTML =
+      `<span class="irDot" style="background:linear-gradient(135deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f)"></span>` +
+      `HOUSE<span class="irX">✕</span>`;
+    btn.onclick = () => resetByInstKey('__rainbow__');
+    container.appendChild(btn);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  RENDER LOOP
+// ═══════════════════════════════════════════════════════════
+function frame(ts) {
+  requestAnimationFrame(frame);
+  const dt=lastTS?Math.min(ts-lastTS,50):16;
+  lastTS=ts; t_global+=dt*0.001;
+  tickAudio();
+  tickEnsemble(dt);
+  tickFingerInstruments();
+  motionSpd=lerp(motionSpd,tSpd,0.08);
+
+  // Palette slide: left edge → left palette, right edge → right palette
+  palTargetX   = rawMouseX < 68      ? 0           : PAL_HIDDEN;
+  rightPalTarget = rawMouseX > W - 68 ? 0           : PAL_HIDDEN_R;
+  palSlideX    = lerp(palSlideX,    palTargetX,    0.12);
+  rightPalSlide = lerp(rightPalSlide, rightPalTarget, 0.12);
+
+  if(leftEffect==='rainbow' || rightEffect==='rainbow'){
+    rainbowHue=(rainbowHue+dt*0.045)%360;
+    rainbowColor=hslToHex(rainbowHue,1,0.52);
+    updateColorChip();
+  }
+
+  if(faceEnabled && latestFaceLm && !isDraggingTilt){
+    const DEAD_X=0.09,DEAD_Y=0.11;
+    const targetX=Math.abs(faceTiltX)<DEAD_X?0:faceTiltX;
+    const targetY=Math.abs(faceTiltY)<DEAD_Y?0:faceTiltY;
+    const mag=Math.max(Math.abs(targetX),Math.abs(targetY));
+    const rate=lerp(0.04,0.10,clamp(mag*3,0,1));
+    tiltX=lerp(tiltX,targetX,rate); tiltY=lerp(tiltY,targetY,rate);
+    const tx=clamp((tiltY+1)*0.5,0,1), ty=clamp((tiltX+1)*0.5,0,1);
+    tilt2DThumb.style.left=`${tx*100}%`; tilt2DThumb.style.top=`${ty*100}%`;
+  }
+
+  drawBackground();
+  processPaint(dt);
+  updateRibbonPhysics(dt);
+  drawAllRibbons();
+  drawCursors();
+  drawPaletteUI();
+  drawCameraOverlay();
+}
+
+// ═══════════════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════════════
+async function start() {
+  const intro=document.getElementById('intro');
+  intro.classList.add('fade');
+  setTimeout(()=>{ intro.style.display='none'; },800);
+  resize();
+  updateColorChip();
+  await initAudio();
+  initEnsemble();
+  initTracking();
+  updateBpmDisplay();
+  requestAnimationFrame(frame);
+}
+
+document.getElementById('beginBtn').addEventListener('click', start);
+document.getElementById('saveBtn').addEventListener('click', savePainting);
+document.getElementById('clearBtn').addEventListener('click', clearAll);
+document.getElementById('soundBtn').addEventListener('click', () => {
+  const btn = document.getElementById('soundBtn');
+  if (!soundMuted) {
+    // ── Mute: completely shut down the audio engine ──────────────────────
+    soundMuted = true;
+    if (ensIntervalId) { clearInterval(ensIntervalId); ensIntervalId = null; }
+    if (ensCtx) { ensCtx.close().catch(()=>{}); ensCtx = null; masterBus = null; audioDestNode = null; }
+    // Reset all ensemble state so next init starts clean
+    INST_POOL.forEach(k => instTime[k] = 0);
+    Object.keys(fingerInstState).forEach(k => delete fingerInstState[k]);
+    technoNextT = 0; technoStep = 0; technoBassI = 0; technoStabI = 0;
+    ensNextT = 0; ensStep = 0; ensTotal = 0; dynVol = 0.15;
+    btn.textContent = '✕ MUTED'; btn.classList.add('muted');
+  } else {
+    // ── Unmute: reinitialise a fresh AudioContext ────────────────────────
+    soundMuted = false;
+    initEnsemble();
+    btn.textContent = '♪ SOUND'; btn.classList.remove('muted');
+  }
+});
+
+// ═══════════════════════════════════════════════════════════
+//  SCREEN RECORDER  (canvas + audio → WebM download)
+// ═══════════════════════════════════════════════════════════
+let mediaRec = null, recChunks = [], compRAF = null;
+
+function startRecording() {
+  if (mediaRec) return;
+  const mainCanvas = document.getElementById('main');
+  const camCvsEl   = document.getElementById('camCvs');
+
+  // Composite canvas: main drawing + camera feed overlay in bottom-right
+  const compCanvas = document.createElement('canvas');
+  compCanvas.width  = mainCanvas.width;
+  compCanvas.height = mainCanvas.height;
+  const compCtx = compCanvas.getContext('2d');
+  const CAM_W = 280, CAM_H = 210, CAM_PAD = 20;
+
+  function composite() {
+    compCtx.drawImage(mainCanvas, 0, 0);
+
+    // ── Camera feed (mirrored to match CSS scaleX(-1)) ──
+    const camX = compCanvas.width  - CAM_W - CAM_PAD;
+    const camY = compCanvas.height - CAM_H - CAM_PAD;
+    compCtx.save();
+    compCtx.translate(camX + CAM_W, camY);
+    compCtx.scale(-1, 1);
+    compCtx.drawImage(camCvsEl, 0, 0, CAM_W, CAM_H);
+    compCtx.restore();
+
+    // ── 3D Tilt Pad ──
+    const cW = compCanvas.width, cH = compCanvas.height;
+    const PW = 150, PH = 96;
+    const px = Math.round(cW / 2 - PW / 2);
+    const py = cH - 18 - PH - 16; // matches DOM: bottom:18px + label gap
+    compCtx.save();
+    compCtx.globalAlpha = 0.82;
+    // Background
+    compCtx.fillStyle = 'rgba(20,20,20,0.55)';
+    roundRect(compCtx, px, py, PW, PH, 9); compCtx.fill();
+    compCtx.strokeStyle = 'rgba(255,255,255,0.22)';
+    compCtx.lineWidth = 1;
+    roundRect(compCtx, px, py, PW, PH, 9); compCtx.stroke();
+    // Crosshair
+    compCtx.strokeStyle = 'rgba(255,255,255,0.18)';
+    compCtx.lineWidth = 1;
+    compCtx.beginPath();
+    compCtx.moveTo(px, py + PH / 2); compCtx.lineTo(px + PW, py + PH / 2);
+    compCtx.moveTo(px + PW / 2, py); compCtx.lineTo(px + PW / 2, py + PH);
+    compCtx.stroke();
+    // Thumb dot
+    const tx = px + ((tiltY + 1) / 2) * PW;
+    const ty = py + ((tiltX + 1) / 2) * PH;
+    compCtx.fillStyle = isDraggingTilt ? 'rgba(255,255,255,0.60)' : 'rgba(255,255,255,0.30)';
+    compCtx.strokeStyle = 'rgba(255,255,255,0.88)';
+    compCtx.lineWidth = 2;
+    compCtx.beginPath(); compCtx.arc(tx, ty, 9, 0, Math.PI * 2);
+    compCtx.fill(); compCtx.stroke();
+    // Label
+    compCtx.fillStyle = 'rgba(255,255,255,0.30)';
+    compCtx.font = '9px SF Mono, monospace';
+    compCtx.textAlign = 'center';
+    compCtx.fillText('3D ROTATE', px + PW / 2, py + PH + 13);
+    compCtx.textAlign = 'left';
+    compCtx.restore();
+
+    compRAF = requestAnimationFrame(composite);
+  }
+  compRAF = requestAnimationFrame(composite);
+
+  const videoStream = compCanvas.captureStream(30);
+  // Combine video + audio tracks
+  const tracks = [...videoStream.getVideoTracks()];
+  if (audioDestNode) tracks.push(...audioDestNode.stream.getAudioTracks());
+  const combined = new MediaStream(tracks);
+  // Pick best supported codec
+  const mime = ['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']
+    .find(m => MediaRecorder.isTypeSupported(m)) || '';
+  recChunks = [];
+  try {
+    mediaRec = new MediaRecorder(combined, mime ? {mimeType: mime, videoBitsPerSecond: 6_000_000} : {});
+  } catch(e) {
+    mediaRec = new MediaRecorder(combined);
+  }
+  mediaRec.ondataavailable = e => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
+  mediaRec.onstop = () => {
+    cancelAnimationFrame(compRAF); compRAF = null;
+    const ext = (mediaRec.mimeType||'').includes('mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(recChunks, {type: mediaRec.mimeType || 'video/webm'});
+    const url  = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `conductor-v57-${Date.now()}.${ext}`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    recChunks = []; mediaRec = null;
+    const btn = document.getElementById('recBtn');
+    btn.textContent = '● REC'; btn.classList.remove('recording');
+  };
+  mediaRec.start(200); // 200 ms timeslices
+  const btn = document.getElementById('recBtn');
+  btn.textContent = '■ STOP'; btn.classList.add('recording');
+}
+
+function stopRecording() {
+  if (mediaRec && mediaRec.state !== 'inactive') mediaRec.stop();
+}
+
+document.getElementById('recBtn').addEventListener('click', () => {
+  if (mediaRec) stopRecording(); else startRecording();
+});
+window.addEventListener('resize', ()=>{ if(W) resize(); });
+</script>
+</body>
+</html>
